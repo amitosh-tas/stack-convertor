@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { ChevronRight, MousePointer2, SlidersHorizontal, Type } from 'lucide-react';
 import { getAncestors } from './elements.js';
 
-export default function PropertyInspector({ selection, tree, onSelect, onChange }) {
+export default function PropertyInspector({ selection, tree, onSelect, onChange, onBlur }) {
   const selectionId = selection?.id;
   const ancestors = useMemo(() => getAncestors(tree, selectionId), [tree, selectionId]);
   const breadcrumb = useRef(null);
@@ -40,7 +40,7 @@ export default function PropertyInspector({ selection, tree, onSelect, onChange 
             <h3 id="inspector-content"><Type aria-hidden="true"/> Content</h3>
             {selection.text === null
               ? <p className="inspector-hint">No editable text on this element.</p>
-              : <label>Text<textarea rows="6" value={selection.text} onChange={event => onChange(event.target.value)}/></label>}
+              : <label>Text<textarea rows="6" value={selection.text} onChange={event => onChange(event.target.value)} onBlur={onBlur}/></label>}
           </section>
         </>
       ) : (

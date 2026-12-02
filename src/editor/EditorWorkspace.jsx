@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Download, Eye, LayoutTemplate, Monitor, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
 import EditorCanvas from './EditorCanvas.jsx';
 import EditorSidebar from './EditorSidebar.jsx';
 import PropertyInspector from './PropertyInspector.jsx';
 import { downloadProject } from './exportProject.js';
 import { useCapturedFrame } from './useCapturedFrame.js';
+import { createEditorHistory, handleHistoryShortcut } from './editorHistory.js';
 import './editor.css';
 
 const devices = [
@@ -22,39 +23,67 @@ export default function EditorWorkspace({ project, onClose }) {
   const [device, setDevice] = useState(devices[0]);
   const [zoom, setZoom] = useState(1);
   const [isPreview, setIsPreview] = useState(false);
-  const [hasEdits, setHasEdits] = useState(false);
+  const [history] = useState(createEditorHistory);
+  const [, setHistoryVersion] = useState(0);
+  const [frameVersion, setFrameVersion] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const [notice, setNotice] = useState('');
-  const snapshots = useRef(new Map());
+  const restoreSelection = useRef(null);
+  const shortcut = useRef(null);
   const noticeTimer = useRef(null);
   const source = pages[pageIndex];
   const isReady = readyPage === pageIndex;
+  const { canUndo, canRedo } = history.availability(pageIndex);
+  const hasEdits = history.hasChanges();
 
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
   const selectPage = useCallback(index => {
     if (index === pageIndex || !pages[index]?.html) return;
+    history.endGroup(pageIndex);
+    restoreSelection.current = null;
     setSelection(null);
     setTree(null);
     setReadyPage(null);
     setPageIndex(index);
-  }, [pageIndex, pages]);
+  }, [history, pageIndex, pages]);
 
-  const recordEdit = useCallback(snapshot => {
-    snapshots.current.set(pageIndex, snapshot);
-    setHasEdits(true);
-  }, [pageIndex]);
+  const recordEdit = useCallback((snapshot, transaction) => {
+    if (history.record(pageIndex, snapshot, transaction)) setHistoryVersion(version => version + 1);
+  }, [history, pageIndex]);
+
+  const endEdit = useCallback(() => history.endGroup(pageIndex), [history, pageIndex]);
+
+  const moveHistory = useCallback(direction => {
+    if (isPreview || !isReady || !history.move(pageIndex, direction)) return false;
+    restoreSelection.current = selection?.id ?? null;
+    setReadyPage(null);
+    setFrameVersion(version => version + 1);
+    return true;
+  }, [history, isPreview, isReady, pageIndex, selection]);
+
+  useLayoutEffect(() => {
+    shortcut.current = event => handleHistoryShortcut(event, moveHistory);
+  }, [moveHistory]);
+
+  const onHistoryKey = useCallback(event => shortcut.current?.(event), []);
+  useEffect(() => {
+    window.addEventListener('keydown', onHistoryKey);
+    return () => window.removeEventListener('keydown', onHistoryKey);
+  }, [onHistoryKey]);
 
   const { frame, addBlock, updateText, setReadOnly, selectElement } = useCapturedFrame({
-    pages, pageIndex, snapshots, onSelectPage: selectPage, onSelection: setSelection,
-    onTree: setTree, onEdit: recordEdit, onReady: setReadyPage,
+    pages, pageIndex, frameVersion, history, restoreSelection, onSelectPage: selectPage, onSelection: setSelection,
+    onTree: setTree, onEdit: recordEdit, onEndEdit: endEdit, onHistoryKey, onReady: setReadyPage,
   });
 
   const togglePreview = useCallback(() => {
+    endEdit();
+    restoreSelection.current = null;
     setReadOnly(!isPreview);
     setSelection(null);
     setIsPreview(!isPreview);
-  }, [isPreview, setReadOnly]);
+  }, [endEdit, isPreview, setReadOnly]);
 
   useEffect(() => {
     if (!isPreview) return;
@@ -69,7 +98,7 @@ export default function EditorWorkspace({ project, onClose }) {
     setIsExporting(true);
     const captured = pages.map((page, index) => ({
       ...page,
-      html: snapshots.current.get(index)?.exportHtml ?? page.html,
+      html: history.current(index)?.exportHtml ?? page.html,
     }));
     try {
       await downloadProject(host, captured);
@@ -92,8 +121,8 @@ export default function EditorWorkspace({ project, onClose }) {
           </button>
           <span className="editor-project-name" title={host}>{host}</span>
           <div className="editor-history" role="group" aria-label="Edit history">
-            <button className="editor-icon" aria-label="Undo" title="Undo is unavailable for imported pages" disabled><Undo2 aria-hidden="true"/></button>
-            <button className="editor-icon" aria-label="Redo" title="Redo is unavailable for imported pages" disabled><Redo2 aria-hidden="true"/></button>
+            <button className="editor-icon" aria-label="Undo" title="Undo (Ctrl/⌘+Z)" disabled={isPreview || !isReady || !canUndo} onClick={() => moveHistory(-1)}><Undo2 aria-hidden="true"/></button>
+            <button className="editor-icon" aria-label="Redo" title="Redo (Ctrl/⌘+Shift+Z or Ctrl+Y)" disabled={isPreview || !isReady || !canRedo} onClick={() => moveHistory(1)}><Redo2 aria-hidden="true"/></button>
           </div>
         </div>
 
@@ -129,7 +158,7 @@ export default function EditorWorkspace({ project, onClose }) {
         </div>
         <EditorCanvas
           source={source}
-          pageIndex={pageIndex}
+          frameKey={pageIndex + ':' + frameVersion}
           frame={frame}
           device={device}
           isReady={isReady}
@@ -137,7 +166,7 @@ export default function EditorWorkspace({ project, onClose }) {
           onAddBlock={isPreview || !isReady ? null : addBlock}
         />
         {!isPreview && (
-          <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText}/>
+          <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText} onBlur={endEdit}/>
         )}
       </div>
 

@@ -4,7 +4,7 @@ import { ExternalLink, Globe2, LoaderCircle, Maximize, Minus, Plus } from 'lucid
 const minimumZoom = 0.15;
 const maximumZoom = 2;
 
-export default function EditorCanvas({ source, pageIndex, frame, device, isReady, onZoomChange, onAddBlock }) {
+export default function EditorCanvas({ source, frameKey, frame, device, isReady, onZoomChange, onAddBlock }) {
   const canvas = useRef(null);
   const [fitZoom, setFitZoom] = useState(1);
   const [manualZoom, setManualZoom] = useState(null);
@@ -68,7 +68,7 @@ export default function EditorCanvas({ source, pageIndex, frame, device, isReady
         <div className="canvas-content" style={{ '--frame-width': width * zoom + 'px', '--frame-height': height * zoom + 'px' }}>
           <div className={'preview ' + device.name.toLowerCase()}>
             <iframe
-              key={pageIndex}
+              key={frameKey}
               ref={frame}
               title={pageName + ' site canvas'}
               sandbox="allow-same-origin"

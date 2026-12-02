@@ -33,6 +33,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
 
   const alpha = 'https://alpha.test/';
   const beta = 'https://beta.test/';
+  const historySite = 'https://history.test/';
   const projects = {
     alpha: [
       capture(alpha, 'Alpha home', '<main id="content"><section id="story"><div id="copy"><p id="formatted">Keep <strong>bold</strong> and <em>italic</em>.</p><p id="empty"></p><a href="/about?view=team">Team</a><img alt="Cover image" width="32" height="32"></div></section></main>'),
@@ -41,6 +42,10 @@ test('imported editor keeps project changes isolated and exports edited pages', 
       capture(alpha + 'about?view=team', 'Alpha team', '<p id="team">Team text</p>'),
     ],
     beta: [capture(beta, 'Beta home', '<p>Unedited Beta text</p>')],
+    history: [
+      capture(historySite, 'History home', '<p id="history-copy">Original copy</p>'),
+      capture(historySite + 'second', 'History second', '<p id="second-copy">Second copy</p>'),
+    ],
     empty: [{ url: 'https://empty.test/', html: '' }],
   };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -309,5 +314,159 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await importSite('https://empty.test/');
     await page.getByText('No pages could be captured.').waitFor();
     assert.equal(await page.locator('.editor').count(), 0);
+  });
+
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const redo = page.getByRole('button', { name: 'Redo', exact: true });
+  const historyCopy = preview.locator('#history-copy');
+  const pagesTab = page.getByRole('tab', { name: 'Pages' });
+  const layersTab = page.getByRole('tab', { name: 'Layers' });
+  const insertTab = page.getByRole('tab', { name: 'Insert' });
+  const added = preview.getByRole('heading', { name: 'Your new headline' });
+
+  await t.test('groups inspector changes and restores selection, Layers and stable IDs', async () => {
+    await importSite(historySite);
+    await historyCopy.click();
+    const id = await historyCopy.getAttribute('data-stack-element-id');
+    await layersTab.click();
+    await settings.fill('First draft');
+    await settings.fill('Last draft');
+    await undo.click();
+    await preview.getByText('Original copy').waitFor();
+    assert.equal(await settings.inputValue(), 'Original copy');
+    assert.equal(await historyCopy.getAttribute('data-stack-element-id'), id);
+    const row = page.getByRole('treeitem', { name: 'history-copy <p>', selected: true });
+    await row.waitFor();
+    assert.equal(await undo.isDisabled(), true);
+
+    await redo.click();
+    await preview.getByText('Last draft').waitFor();
+    assert.equal(await settings.inputValue(), 'Last draft');
+    assert.equal(await historyCopy.getAttribute('data-stack-selected'), '');
+    await row.waitFor();
+
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.equal(await undo.isDisabled(), true);
+    assert.equal(await redo.isDisabled(), true);
+    await preview.locator('body').press('Control+z');
+    await preview.getByText('Last draft').waitFor();
+    await page.getByRole('button', { name: 'Exit preview', exact: true }).click();
+  });
+
+  await t.test('handles history shortcuts in the iframe and workspace and clears redo after a new edit', async () => {
+    await preview.locator('body').press('Control+z');
+    await preview.getByText('Original copy').waitFor();
+    await layersTab.press('Meta+Shift+z');
+    await preview.getByText('Last draft').waitFor();
+    await layersTab.press('Meta+z');
+    await preview.getByText('Original copy').waitFor();
+    await layersTab.press('Control+y');
+    await preview.getByText('Last draft').waitFor();
+    await layersTab.press('Control+z');
+    await preview.getByText('Original copy').waitFor();
+    await layersTab.press('Control+Shift+z');
+    await preview.getByText('Last draft').waitFor();
+
+    await undo.click();
+    await historyCopy.click();
+    await settings.fill('Branch copy');
+    await preview.getByText('Branch copy').waitFor();
+    assert.equal(await redo.isDisabled(), true);
+  });
+
+  async function readHistoryExport() {
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export React ZIP' }).click();
+    await download;
+    return (await import('data:text/javascript;base64,' + Buffer.from(exported.files['src/pages.js']).toString('base64'))).default;
+  }
+
+  await t.test('undoes and redoes insertion, clears invalid selection and exports the restored version', async () => {
+    await insertTab.click();
+    await page.getByRole('button', { name: 'Hero', exact: true }).click();
+    await added.waitFor();
+    const id = await added.getAttribute('data-stack-element-id');
+    await undo.click();
+    await page.getByText('No element selected').waitFor();
+    assert.equal(await added.count(), 0);
+    const undone = await readHistoryExport();
+    assert.match(undone[0].html, /Branch copy/);
+    assert.doesNotMatch(undone[0].html, /Your new headline/);
+
+    await redo.click();
+    await added.waitFor();
+    assert.equal(await added.getAttribute('data-stack-element-id'), id);
+    assert.equal(await added.getAttribute('data-stack-selected'), null);
+    const redone = await readHistoryExport();
+    assert.match(redone[0].html, /Your new headline/);
+    assert.doesNotMatch(redone[0].html, /data-stack-|contenteditable/);
+    await undo.click();
+    await preview.getByText('Branch copy').waitFor();
+  });
+
+  await t.test('keeps page history independent and leaves native shortcuts in editable controls', async () => {
+    await pagesTab.click();
+    await page.getByRole('button', { name: 'History second', exact: true }).click();
+    const second = preview.locator('#second-copy');
+    await second.dblclick();
+    assert.equal(await undo.isDisabled(), true);
+    assert.equal(await redo.isDisabled(), true);
+
+    const iframe = page.locator('iframe');
+    async function assertNativeUndo(field) {
+      // Verify forwarding without depending on the headless browser's native undo grouping.
+      const originalFrame = await iframe.elementHandle();
+      try {
+        const allowed = await field.evaluate(element => element.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'z', ctrlKey: true, bubbles: true, cancelable: true,
+        })));
+        assert.equal(allowed, true);
+        assert.equal(await originalFrame.evaluate(node => node.isConnected), true);
+      } finally {
+        await originalFrame.dispose();
+      }
+    }
+
+    await second.press('End');
+    await second.pressSequentially(' XY');
+    await preview.getByText('Second copy XY').waitFor();
+    await assertNativeUndo(second);
+    assert.equal(await second.getAttribute('contenteditable'), 'plaintext-only');
+
+    // Reset the canvas through document history, then independently exercise the inspector.
+    await undo.click();
+    await preview.getByText('Second copy', { exact: true }).waitFor();
+    await second.click();
+    await settings.press('End');
+    await settings.pressSequentially('!');
+    await preview.getByText('Second copy!').waitFor();
+    await assertNativeUndo(settings);
+    await undo.click();
+    await preview.getByText('Second copy', { exact: true }).waitFor();
+
+    await second.dblclick();
+    await second.press('End');
+    await second.pressSequentially(' done');
+    await preview.getByText('Second copy done').waitFor();
+    await undo.click();
+    await preview.getByText('Second copy', { exact: true }).waitFor();
+    await redo.click();
+    await preview.getByText('Second copy done').waitFor();
+
+    await page.getByRole('button', { name: 'History home', exact: true }).click();
+    await preview.getByText('Branch copy').waitFor();
+    assert.equal(await redo.isEnabled(), true);
+    await page.getByRole('button', { name: 'History second', exact: true }).click();
+    await preview.getByText('Second copy done').waitFor();
+    assert.equal(await redo.isDisabled(), true);
+  });
+
+  await t.test('starts the next imported project with empty history', async () => {
+    await page.getByRole('button', { name: 'Back to import' }).click();
+    await importSite(beta);
+    await preview.getByRole('heading', { name: 'Beta home' }).waitFor();
+    assert.equal(await undo.isDisabled(), true);
+    assert.equal(await redo.isDisabled(), true);
+    await page.getByText('No session edits').waitFor();
   });
 });

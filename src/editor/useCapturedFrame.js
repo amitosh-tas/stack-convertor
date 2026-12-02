@@ -64,7 +64,10 @@ function appendSection(doc, type) {
   return title;
 }
 
-export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, onSelection, onTree, onEdit, onReady }) {
+export function useCapturedFrame({
+  pages, pageIndex, frameVersion, history, restoreSelection, onSelectPage, onSelection,
+  onTree, onEdit, onEndEdit, onHistoryKey, onReady,
+}) {
   const frame = useRef(null);
   const active = useRef(null);
   const nextId = useRef(0);
@@ -78,7 +81,7 @@ export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, on
   useEffect(() => {
     const iframe = frame.current;
     const source = pages[pageIndex];
-    const html = snapshots.current.get(pageIndex)?.html ?? source.html;
+    const html = history.current(pageIndex)?.html ?? source.html;
     let detachDocument;
 
     function attachDocument() {
@@ -163,6 +166,7 @@ export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, on
         const element = registry.elements.get(id);
         if (!element || readOnly.current) return;
         if (selected !== element) {
+          onEndEdit();
           clearIndicators();
           selected = element;
           selected.setAttribute(selectedAttribute, '');
@@ -231,16 +235,21 @@ export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, on
         }
       }
 
-      function save() {
-        onEdit(serializePage(doc, true));
+      function save(transaction) {
+        onEdit(serializePage(doc, true), transaction);
       }
 
       function handleInput(event) {
         if (readOnly.current || !selected?.contains(event.target)) return;
+        const id = selected.getAttribute(elementIdAttribute);
         // Plain-text editing can still insert or remove elements when splitting a line.
         refreshTreeIfNeeded();
         publishSelection();
-        save();
+        save({ group: 'canvas-text:' + id });
+      }
+
+      function handleFocusOut(event) {
+        if (event.target.isContentEditable && !selected?.contains(event.relatedTarget)) onEndEdit();
       }
 
       const structureObserver = new MutationObserver(records => {
@@ -270,23 +279,31 @@ export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, on
           if (!selected?.matches(editableSelector)) return;
           editText(selected, value);
           publishSelection();
-          save();
+          save({ group: 'inspector-text:' + selected.getAttribute(elementIdAttribute) });
         },
       };
 
       doc.addEventListener('click', handleClick, true);
       doc.addEventListener('input', handleInput, true);
+      doc.addEventListener('focusout', handleFocusOut);
+      doc.addEventListener('keydown', onHistoryKey);
       doc.addEventListener('pointerover', handlePointer, true);
       doc.addEventListener('pointerout', handlePointerExit, true);
       doc.addEventListener('scroll', scheduleLabel, true);
       win.addEventListener('resize', scheduleLabel);
-      if (!snapshots.current.has(pageIndex)) snapshots.current.set(pageIndex, serializePage(doc, false));
+      if (!history.current(pageIndex)) history.initialize(pageIndex, serializePage(doc, false));
       onTree(registry.tree);
+      const selectionId = restoreSelection.current;
+      restoreSelection.current = null;
+      if (!readOnly.current && registry.elements.has(selectionId)) select(selectionId, { scroll: true });
+      else onSelection(null);
       onReady(pageIndex);
 
       detachDocument = () => {
         doc.removeEventListener('click', handleClick, true);
         doc.removeEventListener('input', handleInput, true);
+        doc.removeEventListener('focusout', handleFocusOut);
+        doc.removeEventListener('keydown', onHistoryKey);
         doc.removeEventListener('pointerover', handlePointer, true);
         doc.removeEventListener('pointerout', handlePointerExit, true);
         doc.removeEventListener('scroll', scheduleLabel, true);
@@ -307,7 +324,7 @@ export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, on
       iframe.removeEventListener('load', attachDocument);
       detachDocument?.();
     };
-  }, [pages, pageIndex, snapshots, onSelectPage, onSelection, onTree, onEdit, onReady]);
+  }, [pages, pageIndex, frameVersion, history, restoreSelection, onSelectPage, onSelection, onTree, onEdit, onEndEdit, onHistoryKey, onReady]);
 
   function withFrame(action) {
     const current = active.current;
