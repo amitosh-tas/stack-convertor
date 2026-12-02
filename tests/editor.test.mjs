@@ -4,6 +4,7 @@ import express from 'express';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 import api from '../server/routes.js';
+import { renderGeneratedPages, writeGeneratedFiles } from './renderGeneratedPages.mjs';
 
 function capture(url, title, body) {
   return { url, title, html: `<!doctype html><html><head><base href="${url}"></head><body><h1>${title}</h1>${body}</body></html>` };
@@ -312,9 +313,10 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(response.headers()['content-disposition'], 'attachment; filename="alpha-test-react.zip"');
     const zip = await response.body();
     assert.equal(zip.subarray(0, 4).toString('hex'), '504b0304');
-    assert.equal(zip.includes(Buffer.from('src/pages.js')), true);
-    assert.match(exported.files['src/App.jsx'], /sandbox="allow-popups allow-popups-to-escape-sandbox"/);
-    const { default: pages } = await import('data:text/javascript;base64,' + Buffer.from(exported.files['src/pages.js']).toString('base64'));
+    assert.equal(zip.includes(Buffer.from('src/pages/')), true);
+    assert.match(exported.files['src/App.jsx'], /BrowserRouter/);
+    assert.doesNotMatch(exported.files['src/App.jsx'], /srcDoc|<iframe/);
+    const pages = await renderGeneratedPages(exported.files);
     assert.match(pages[0].html, /<strong>strong<\/strong>/);
     assert.match(pages[0].html, /Previously empty/);
     assert.match(pages[2].html, /Edited team/);
@@ -407,7 +409,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export React ZIP' }).click();
     await download;
-    return (await import('data:text/javascript;base64,' + Buffer.from(exported.files['src/pages.js']).toString('base64'))).default;
+    return renderGeneratedPages(exported.files);
   }
 
   await t.test('undoes and redoes insertion, clears invalid selection and exports the restored version', async () => {
@@ -869,6 +871,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(await undo.isDisabled(), true);
     await page.getByRole('button', { name: 'Style layout', exact: true }).click();
     await waitForStyle('#style-layout', 'display', 'grid');
+    await undo.click({ trial: true });
     assert.equal(await undo.isEnabled(), true);
   });
 
@@ -919,11 +922,13 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await waitForStyle('#styled', 'color', 'rgb(69, 103, 137)');
 
     const output = await readHistoryExport();
+    if (process.env.TEST_EDITED_OUTPUT) await writeGeneratedFiles(exported.files, process.env.TEST_EDITED_OUTPUT);
     const exportedColumns = await page.evaluate(html => (
       new DOMParser().parseFromString(html, 'text/html').querySelector('#style-layout').style.gridTemplateColumns
     ), output[0].html);
     assert.equal(exportedColumns, 'repeat(2, 1fr)');
-    assert.match(output[0].html, /object-fit: cover !important/);
+    assert.match(output[0].html, /object-fit:cover/);
+    assert.ok(Object.values(exported.files).some(source => source.includes('withPriority({ "object-fit": "cover"')));
     assert.match(output[0].html, /Updated button/);
     assert.match(output[1].html, /font-size:17px/);
     assert.doesNotMatch(output[0].html, /data-stack-|javascript:|image\/svg\+xml/);
