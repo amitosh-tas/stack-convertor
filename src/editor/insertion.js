@@ -24,10 +24,15 @@ function accepts(parent, type) {
   return parent.matches(flowParents) || (inlineTypes.has(type) && parent.matches(inlineParents));
 }
 
-export function placementFor(anchor, position, type) {
+export function destinationFor(anchor, position) {
   if (!anchor?.isConnected || !anchor.ownerDocument.body.contains(anchor)) return null;
   if (!['before', 'inside', 'after'].includes(position)) return null;
   const parent = position === 'inside' ? anchor : anchor.parentElement;
+  return anchor.ownerDocument.body.contains(parent) ? parent : null;
+}
+
+export function placementFor(anchor, position, type) {
+  const parent = destinationFor(anchor, position);
   if (!accepts(parent, type)) return null;
   return { anchor, position };
 }

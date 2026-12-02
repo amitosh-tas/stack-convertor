@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ChevronRight, MousePointer2, SlidersHorizontal, Type } from 'lucide-react';
 import { getAncestors } from './elements.js';
+import ElementActions from './ElementActions.jsx';
 
-export default function PropertyInspector({ selection, tree, onSelect, onChange, onBlur }) {
+export default function PropertyInspector({ selection, tree, onSelect, onChange, onBlur, actions, onAction }) {
   const selectionId = selection?.id;
   const ancestors = useMemo(() => getAncestors(tree, selectionId), [tree, selectionId]);
   const breadcrumb = useRef(null);
@@ -13,7 +14,10 @@ export default function PropertyInspector({ selection, tree, onSelect, onChange,
 
   return (
     <aside className="editor-inspector" aria-label="Property inspector">
-      <h2 className="editor-panel-heading"><SlidersHorizontal aria-hidden="true"/> Properties</h2>
+      <div className="inspector-header">
+        <h2 className="editor-panel-heading"><SlidersHorizontal aria-hidden="true"/> Properties</h2>
+        <ElementActions actions={actions} onAction={onAction}/>
+      </div>
       {selection ? (
         <>
           <section className="inspector-section">

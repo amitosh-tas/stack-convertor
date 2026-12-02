@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { editText } from './editText.js';
 import { clickPlacement, insertTemplate } from './insertion.js';
+import { canChangeElement, canDuplicate, cloneSubtree, movePlacement, relocate } from './hierarchy.js';
 import { buildElementTree, editableSelector, elementIdAttribute, inspectElement } from './elements.js';
 
 const selectedAttribute = 'data-stack-selected';
@@ -236,14 +237,64 @@ export function useCapturedFrame({
       }
 
       structureObserver.observe(doc.body, { childList: true, subtree: true });
+
+      function sibling(element, direction) {
+        return direction === 'up' ? element.previousElementSibling : element.nextElementSibling;
+      }
+
+      function step(element, direction) {
+        return movePlacement(element, sibling(element, direction), direction === 'up' ? 'before' : 'after');
+      }
+
+      function finishStructure(element) {
+        refreshTreeIfNeeded();
+        select(element.getAttribute(elementIdAttribute), { scroll: true });
+        save();
+        return true;
+      }
+
       active.current = {
         doc, select, clearIndicators,
+        actions(id) {
+          const element = registry.elements.get(id);
+          const change = canChangeElement(element);
+          return {
+            up: change && Boolean(step(element, 'up')), down: change && Boolean(step(element, 'down')),
+            duplicate: canDuplicate(element), delete: change,
+            parent: registry.tree.nodes.get(id)?.parentId ?? null,
+          };
+        },
+        move(id, placement) {
+          const element = registry.elements.get(id);
+          return relocate(element, placement) && finishStructure(element);
+        },
+        act(id, action) {
+          const element = registry.elements.get(id);
+          if (action === 'parent') {
+            const parent = registry.tree.nodes.get(id)?.parentId;
+            if (!parent) return false;
+            select(parent, { scroll: true });
+            return true;
+          }
+          if (!canChangeElement(element)) return false;
+          if (action === 'up' || action === 'down') return this.move(id, step(element, action));
+          if (action === 'duplicate' && canDuplicate(element)) {
+            const copy = cloneSubtree(element);
+            element.after(copy);
+            return finishStructure(copy);
+          }
+          if (action === 'delete') {
+            const next = [element.nextElementSibling, element.previousElementSibling, element.parentElement]
+              .find(node => registry.elements.has(node?.getAttribute(elementIdAttribute)));
+            element.remove();
+            return finishStructure(next ?? doc.body);
+          }
+          return false;
+        },
         insert(type, placement) {
           const element = insertTemplate(doc, type, placement ?? clickPlacement(doc, selected, type));
           if (!element) return;
-          refreshTreeIfNeeded();
-          select(element.getAttribute(elementIdAttribute), { scroll: true });
-          save();
+          return finishStructure(element);
         },
         update(value) {
           if (!selected?.matches(editableSelector)) return;
@@ -298,13 +349,16 @@ export function useCapturedFrame({
 
   function withFrame(action) {
     const current = active.current;
-    if (!readOnly.current && current?.doc && frame.current?.contentDocument === current.doc) action(current);
+    if (!readOnly.current && current?.doc && frame.current?.contentDocument === current.doc) return action(current);
   }
 
   return {
     frame, setReadOnly,
     selectElement: id => withFrame(current => current.select(id, { scroll: true })),
     insertBlock: (type, placement) => withFrame(current => current.insert(type, placement)),
+    moveElement: (id, placement) => withFrame(current => current.move(id, placement)),
+    elementActions: id => withFrame(current => current.actions(id)),
+    actOnElement: (id, action) => withFrame(current => current.act(id, action)),
     updateText: value => withFrame(current => current.update(value)),
   };
 }

@@ -119,10 +119,13 @@ export function createEditorHistory({
   return { initialize, current, record, availability, move, endGroup, hasChanges };
 }
 
+export function isTextControl(target) {
+  return Boolean(target?.isContentEditable || target?.closest?.('input,textarea,select,[role="textbox"]'));
+}
+
 export function handleHistoryShortcut(event, move) {
   if (event.defaultPrevented || event.isComposing || event.altKey || (!event.ctrlKey && !event.metaKey)) return;
-  const target = event.target;
-  if (target?.isContentEditable || target?.closest?.('input,textarea,select,[role="textbox"]')) return;
+  if (isTextControl(event.target)) return;
   const key = event.key.toLowerCase();
   let direction;
   if (key === 'z') direction = event.shiftKey ? 1 : -1;

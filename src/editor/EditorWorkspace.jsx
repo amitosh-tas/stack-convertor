@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Download, Eye, LayoutTemplate, Monitor, Plus, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
+import { Ban, Download, Eye, LayoutTemplate, Monitor, Move, Plus, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
+import CanvasDragHandle from './CanvasDragHandle.jsx';
 import EditorCanvas from './EditorCanvas.jsx';
 import EditorSidebar from './EditorSidebar.jsx';
 import PropertyInspector from './PropertyInspector.jsx';
 import { downloadProject } from './exportProject.js';
 import { useCapturedFrame } from './useCapturedFrame.js';
-import { useInsertDrag } from './useInsertDrag.js';
-import { createEditorHistory, handleHistoryShortcut } from './editorHistory.js';
+import { useEditorDrag } from './useEditorDrag.js';
+import { createEditorHistory, handleHistoryShortcut, isTextControl } from './editorHistory.js';
 import './editor.css';
 
 const devices = [
@@ -15,10 +16,10 @@ const devices = [
   { name: 'Mobile', Icon: Smartphone, width: 390, height: 844 },
 ];
 
-function InsertFeedback({ visual }) {
+function DragFeedback({ visual }) {
   if (!visual) return null;
   const { indicator, placement, position, name, Icon, x, y } = visual;
-  const Status = placement ? Plus : Ban;
+  const Status = placement ? (visual.moving ? Move : Plus) : Ban;
   return (
     <div className="insert-feedback" aria-hidden="true">
       <div className="insert-drag-shield"/>
@@ -55,6 +56,7 @@ export default function EditorWorkspace({ project, onClose }) {
   const [notice, setNotice] = useState('');
   const restoreSelection = useRef(null);
   const shortcut = useRef(null);
+  const layerController = useRef(null);
   const noticeTimer = useRef(null);
   const source = pages[pageIndex];
   const isReady = readyPage === pageIndex;
@@ -87,21 +89,29 @@ export default function EditorWorkspace({ project, onClose }) {
     return true;
   }, [history, isPreview, isReady, pageIndex, selection]);
 
-  useLayoutEffect(() => {
-    shortcut.current = event => handleHistoryShortcut(event, moveHistory);
-  }, [moveHistory]);
-
   const onHistoryKey = useCallback(event => shortcut.current?.(event), []);
   useEffect(() => {
     window.addEventListener('keydown', onHistoryKey);
     return () => window.removeEventListener('keydown', onHistoryKey);
   }, [onHistoryKey]);
 
-  const { frame, insertBlock, updateText, setReadOnly, selectElement } = useCapturedFrame({
+  const { frame, insertBlock, updateText, setReadOnly, selectElement, moveElement, elementActions, actOnElement } = useCapturedFrame({
     pages, pageIndex, frameVersion, history, restoreSelection, onSelectPage: selectPage, onSelection: setSelection,
     onTree: setTree, onEdit: recordEdit, onEndEdit: endEdit, onHistoryKey, onReady: setReadyPage,
   });
-  const insertion = useInsertDrag({ frame, enabled: isReady && !isPreview, onInsert: insertBlock });
+  const canEdit = isReady && !isPreview;
+  const drag = useEditorDrag({ frame, enabled: canEdit, onInsert: insertBlock, onMove: moveElement, layerController });
+  const actions = canEdit && selection ? elementActions(selection.id) : null;
+  const runAction = action => canEdit && selection && actOnElement(selection.id, action);
+
+  useLayoutEffect(() => {
+    shortcut.current = event => {
+      handleHistoryShortcut(event, moveHistory);
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || isTextControl(event.target)) return;
+      if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && runAction('delete')) event.preventDefault();
+      if (event.key.toLowerCase() === 'd' && (event.ctrlKey || event.metaKey) && runAction('duplicate')) event.preventDefault();
+    };
+  });
 
   const togglePreview = useCallback(() => {
     endEdit();
@@ -178,8 +188,9 @@ export default function EditorWorkspace({ project, onClose }) {
       <div className="edit-layout">
         <div className="editor-sidebar-slot" hidden={isPreview}>
           <EditorSidebar
-            pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} insertion={insertion}
+            pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} insertion={drag}
             canInsert={isReady} tree={tree} selectedId={selection?.id} onSelectElement={selectElement}
+            layerController={layerController} actions={actions} onAction={runAction}
           />
         </div>
         <EditorCanvas
@@ -191,7 +202,8 @@ export default function EditorWorkspace({ project, onClose }) {
           onZoomChange={setZoom}
         />
         {!isPreview && (
-          <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText} onBlur={endEdit}/>
+          <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText} onBlur={endEdit}
+            actions={actions} onAction={runAction}/>
         )}
       </div>
 
@@ -201,7 +213,8 @@ export default function EditorWorkspace({ project, onClose }) {
         <span className="editor-metrics">{device.width} × {device.height} <span>·</span> {Math.round(zoom * 100)}%</span>
       </footer>
       {notice && <p className="editor-notice" role="status">{notice}</p>}
-      <InsertFeedback visual={insertion.visual}/>
+      {actions?.delete && <CanvasDragHandle frame={frame} selection={selection} zoom={zoom} tree={tree} onStart={drag.startMove}/>}
+      <DragFeedback visual={drag.visual}/>
     </div>
   );
 }

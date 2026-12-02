@@ -35,6 +35,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   const beta = 'https://beta.test/';
   const historySite = 'https://history.test/';
   const dragSite = 'https://drag.test/';
+  const structureSite = 'https://structure.test/';
   const projects = {
     alpha: [
       capture(alpha, 'Alpha home', '<main id="content"><section id="story"><div id="copy"><p id="formatted">Keep <strong>bold</strong> and <em>italic</em>.</p><p id="empty"></p><a href="/about?view=team">Team</a><img alt="Cover image" width="32" height="32"></div></section></main>'),
@@ -54,6 +55,16 @@ test('imported editor keeps project changes isolated and exports edited pages', 
       '<img id="protected-image" alt="Protected image" width="48" height="48"></p></section>' +
       '<div style="height:950px"></div><section id="bottom" style="height:180px">Bottom container</section>' +
       '<div style="height:160px"></div></main>')],
+    structure: [capture(structureSite, 'Structure layout',
+      '<main id="layout"><div id="flex-row" style="display:flex;gap:18px">' +
+      '<p id="move-a" class="original" style="width:145px">Alpha <strong>text</strong></p><p id="move-b" style="width:145px">Beta text</p></div>' +
+      '<section id="nest-source"><div id="cycle-target">Nested content</div></section>' +
+      '<section id="nest-target"><p id="existing">Existing content</p></section><p id="outside">External reference</p>' +
+      '<section id="references"><p id="note">Help text</p><label for="ref-input">Name</label>' +
+      '<input id="ref-input" aria-describedby="note outside"><a href="https://structure.test/#note">Jump</a></section>' +
+      '<div id="big-list">' + Array.from({ length: 120 }, (_, index) => '<p id="item-' + index + '">Item ' + index + '</p>').join('') +
+      '</div><div id="bottom-grid" style="display:grid;grid-template-columns:140px 140px;gap:15px">' +
+      '<p id="bottom-a">Bottom alpha</p><p id="bottom-b">Bottom beta</p></div><div style="height:100px"></div></main>')],
     empty: [{ url: 'https://empty.test/', html: '' }],
   };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -595,5 +606,152 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.deepEqual(order, ['h2', 'first', 'p', 'second', 'hr', 'About']);
     assert.match(current[0].html, /id="bottom"[^>]*>Bottom container<section[^>]*aria-label="Testimonials"/);
     assert.doesNotMatch(current[0].html, /data-stack-|contenteditable/);
+  });
+
+  async function grab(handle) {
+    await handle.scrollIntoViewIfNeeded();
+    const bounds = await handle.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+  }
+
+  const structureTree = page.getByRole('tree', { name: 'Page layers' });
+  const layer = name => structureTree.getByRole('treeitem', { name, exact: true });
+  const layerGrip = name => structureTree.getByRole('button', { name: 'Drag ' + name, exact: true });
+  const inspector = page.getByRole('complementary', { name: 'Property inspector' });
+  const canvasGrip = page.getByRole('button', { name: 'Drag selected element' });
+
+  await t.test('reorders flex siblings in the canvas and keeps identity through history', async () => {
+    await page.getByRole('button', { name: 'Back to import' }).click();
+    await importSite(structureSite);
+    const a = preview.locator('#move-a');
+    const b = preview.locator('#move-b');
+    await a.click({ position: { x: 5, y: 5 } });
+    const id = await a.getAttribute('data-stack-element-id');
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+
+    await grab(canvasGrip);
+    await moveDrag(b, .1, .5);
+    await indicator('invalid').waitFor();
+    await page.mouse.up();
+    assert.equal(await undo.isDisabled(), true);
+
+    await grab(canvasGrip);
+    await moveDrag(b, .9, .5);
+    await indicator('after').waitFor();
+    await page.mouse.up();
+    await preview.locator('#move-b + #move-a').waitFor();
+    assert.equal(await a.getAttribute('data-stack-element-id'), id);
+    assert.equal(await a.getAttribute('class'), 'original');
+    await a.locator('strong').waitFor();
+    await undo.click();
+    await preview.locator('#move-a + #move-b').waitFor();
+    await redo.click();
+    await preview.locator('#move-b + #move-a').waitFor();
+
+    const bottom = preview.locator('#bottom-a');
+    await bottom.click({ position: { x: 5, y: 5 } });
+    await grab(canvasGrip);
+    await moveDrag(preview.locator('#bottom-b'), .9, .5);
+    await indicator('after').waitFor();
+    await page.mouse.up();
+    await preview.locator('#bottom-b + #bottom-a').waitFor();
+    await page.getByRole('button', { name: 'Fit to canvas' }).click();
+  });
+
+  await t.test('moves a Layers subtree into a collapsed container and rejects cycles', async () => {
+    await layersTab.click();
+    await structureTree.getByRole('button', { name: 'Expand nest-source <section>' }).click();
+    await grab(layerGrip('nest-source <section>'));
+    await moveDrag(layer('cycle-target <div>'), .5, .5);
+    await indicator('invalid').waitFor();
+    await page.mouse.up();
+    await preview.locator('#layout > #nest-source > #cycle-target').waitFor();
+
+    const destination = layer('nest-target <section>');
+    assert.equal(await destination.getAttribute('aria-expanded'), 'false');
+    await grab(layerGrip('nest-source <section>'));
+    await moveDrag(destination, .5, .5);
+    await indicator('inside').waitFor();
+    await layer('existing <p>').waitFor();
+    await page.mouse.up();
+    await preview.locator('#nest-target > #nest-source > #cycle-target').waitFor();
+    assert.equal(await layer('nest-source <section>').getAttribute('aria-selected'), 'true');
+    await grab(layerGrip('nest-source <section>'));
+    await moveDrag(layer('existing <p>'), .5, .5);
+    await indicator('invalid').waitFor();
+    await page.mouse.up();
+    await preview.locator('#nest-target > #nest-source').waitFor();
+    await undo.click();
+    await preview.locator('#layout > #nest-source').waitFor();
+    await redo.click();
+    await preview.locator('#nest-target > #nest-source').waitFor();
+  });
+
+  await t.test('duplicates local references safely and exposes keyboard and menu element actions', async () => {
+    const search = page.getByRole('textbox', { name: 'Search layers' });
+    await search.fill('references');
+    await structureTree.getByRole('button', { name: 'Select references <section>' }).click();
+    const summary = inspector.getByLabel('Element actions');
+    await summary.press('Control+d');
+    const copy = preview.locator('#references-copy');
+    await copy.waitFor();
+    const id = await copy.getAttribute('data-stack-element-id');
+    assert.ok(id);
+    assert.equal(await copy.locator('label').getAttribute('for'), 'ref-input-copy');
+    assert.equal(await copy.locator('input').getAttribute('aria-describedby'), 'note-copy outside');
+    assert.equal(await copy.locator('a').getAttribute('href'), structureSite + '#note-copy');
+    const unique = await copy.evaluate(node => {
+      const ids = [...node.ownerDocument.querySelectorAll('[data-stack-element-id]')].map(el => el.getAttribute('data-stack-element-id'));
+      return new Set(ids).size === ids.length;
+    });
+    assert.equal(unique, true);
+    await summary.click();
+    await inspector.getByRole('button', { name: 'Move up', exact: true }).click();
+    await preview.locator('#references-copy + #references').waitFor();
+    await summary.click();
+    await inspector.getByRole('button', { name: 'Move down', exact: true }).click();
+    await preview.locator('#references + #references-copy').waitFor();
+    await summary.press('Delete');
+    await copy.waitFor({ state: 'detached' });
+    assert.equal(await preview.locator('#big-list').getAttribute('data-stack-selected'), '');
+    await undo.click();
+    await copy.waitFor();
+    assert.equal(await copy.getAttribute('data-stack-element-id'), id);
+    await redo.click();
+    await copy.waitFor({ state: 'detached' });
+  });
+
+  await t.test('reorders through a virtualized filtered Layers list and exports the resulting hierarchy', async () => {
+    const search = page.getByRole('textbox', { name: 'Search layers' });
+    await search.fill('item-');
+    await grab(layerGrip('item-0 <p>'));
+    const list = await structureTree.boundingBox();
+    await page.mouse.move(list.x + list.width / 2, list.y + list.height - 5, { steps: 12 });
+    await layer('item-119 <p>').waitFor({ timeout: 10_000 });
+    await page.waitForFunction(() => {
+      const list = document.querySelector('.layers-list');
+      return list.scrollTop + list.clientHeight >= list.scrollHeight - 2;
+    });
+    await moveDrag(layer('item-119 <p>'), .5, .88);
+    await indicator('after').waitFor();
+    await page.mouse.up();
+    await preview.locator('#item-119 + #item-0').waitFor();
+    await grab(layerGrip('item-0 <p>'));
+    await moveDrag(layer('item-119 <p>'), .5, .1);
+    await indicator('before').waitFor();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await preview.locator('#item-119 + #item-0').waitFor();
+
+    const output = (await readHistoryExport())[0].html;
+    assert.match(output, /id="nest-target"[^>]*><p id="existing"[^>]*>Existing content<\/p><section id="nest-source"/);
+    assert.match(output, /id="item-119"[^>]*>Item 119<\/p><p id="item-0"/);
+    assert.doesNotMatch(output, /data-stack-|contenteditable|references-copy/);
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await preview.locator('body').press('Control+d');
+    assert.equal(await canvasGrip.isVisible(), false);
+    assert.equal(await undo.isDisabled(), true);
+    assert.equal(await preview.locator('#references-copy').count(), 0);
   });
 });

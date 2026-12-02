@@ -10,7 +10,9 @@ const icons = {
   testimonials: MessageSquareQuote, cta: Megaphone, footer: PanelBottom,
 };
 
-export default function EditorSidebar({ pages, pageIndex, onSelectPage, insertion, canInsert, tree, selectedId, onSelectElement }) {
+export default function EditorSidebar({
+  pages, pageIndex, onSelectPage, insertion, canInsert, tree, selectedId, onSelectElement, layerController, actions, onAction,
+}) {
   const [tab, setTab] = useState('Pages');
   const [filter, setFilter] = useState('');
   const tabList = useRef(null);
@@ -72,7 +74,8 @@ export default function EditorSidebar({ pages, pageIndex, onSelectPage, insertio
 
       <div className="editor-panel layers-panel" role="tabpanel" id="editor-panel-Layers" aria-labelledby="editor-tab-Layers" hidden={tab !== 'Layers'}>
         {tree
-          ? <LayersTree key={pageIndex} tree={tree} selectedId={selectedId} onSelect={onSelectElement} visible={tab === 'Layers'}/>
+          ? <LayersTree key={pageIndex} tree={tree} selectedId={selectedId} onSelect={onSelectElement} visible={tab === 'Layers'}
+              controller={layerController} onMoveStart={insertion.startMove} actions={actions} onAction={onAction}/>
           : <p className="editor-page-limit" role="status">Loading layers…</p>}
       </div>
 

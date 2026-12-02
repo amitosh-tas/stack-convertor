@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, ChevronDown, ChevronRight, Image, Link2, MousePointer2, Search, Type } from 'lucide-react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Box, ChevronDown, ChevronRight, Grip, Image, Link2, MousePointer2, Search, Type } from 'lucide-react';
 import { getAncestors } from './elements.js';
+import ElementActions from './ElementActions.jsx';
 
 const rowHeight = 30;
 const overscan = 6;
@@ -41,7 +42,7 @@ function visibleLayers(tree, expanded, query) {
   return rows;
 }
 
-export default function LayersTree({ tree, selectedId, onSelect, visible }) {
+export default function LayersTree({ tree, selectedId, onSelect, visible, controller, onMoveStart, actions, onAction }) {
   const [expanded, setExpanded] = useState(() => new Set(tree.roots));
   const [search, setSearch] = useState('');
   const [scrollTop, setScrollTop] = useState(0);
@@ -50,6 +51,14 @@ export default function LayersTree({ tree, selectedId, onSelect, visible }) {
   const query = search.trim().toLowerCase();
   const rows = useMemo(() => visibleLayers(tree, expanded, query), [tree, expanded, query]);
   const selectedIndex = useMemo(() => rows.findIndex(({ node }) => node.id === selectedId), [rows, selectedId]);
+
+  useImperativeHandle(controller, () => ({
+    expand(id) {
+      if (tree.nodes.get(id)?.children.length) {
+        setExpanded(previous => previous.has(id) ? previous : new Set([...previous, id]));
+      }
+    },
+  }), [tree]);
 
   useEffect(() => {
     const element = list.current;
@@ -97,6 +106,7 @@ export default function LayersTree({ tree, selectedId, onSelect, visible }) {
   const end = Math.min(rows.length, start + Math.ceil(height / rowHeight) + overscan * 2);
   return (
     <>
+      <div className="layers-toolbar">
       <label className="insert-search layers-search">
         <Search aria-hidden="true"/>
         <input
@@ -110,6 +120,8 @@ export default function LayersTree({ tree, selectedId, onSelect, visible }) {
           }}
         />
       </label>
+      <ElementActions actions={actions} onAction={onAction}/>
+      </div>
       {!rows.length && <p className="editor-page-limit" role="status">No layers match your search.</p>}
       <div className="layers-list" role="tree" aria-label="Page layers" ref={list} onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
         <div role="presentation" style={{ height: rows.length * rowHeight }}>
@@ -127,6 +139,7 @@ export default function LayersTree({ tree, selectedId, onSelect, visible }) {
                   aria-level={node.depth + 1}
                   aria-selected={selectedId === node.id}
                   aria-expanded={hasChildren ? open : undefined}
+                  data-layer-id={node.id}
                   style={{ paddingLeft: Math.min(node.depth, 7) * 10 }}
                 >
                   {hasChildren && !query ? (
@@ -140,6 +153,12 @@ export default function LayersTree({ tree, selectedId, onSelect, visible }) {
                   <button className="layer-name" aria-label={'Select ' + title} title={title} onClick={() => onSelect(node.id)}>
                     <Icon aria-hidden="true"/><span>{node.name}</span><code>{node.tag}</code>
                   </button>
+                  {node.parentId && (
+                    <button className="layer-grip" aria-label={'Drag ' + title} title={'Drag ' + title}
+                      onPointerDown={event => onMoveStart(event, node.id, node.name, Icon)}>
+                      <Grip aria-hidden="true"/>
+                    </button>
+                  )}
                 </div>
               );
             })}
