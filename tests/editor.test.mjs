@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { test } from 'node:test';
+import express from 'express';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import api from '../server/routes.js';
 
 function capture(url, title, body) {
   return { url, title, html: `<!doctype html><html><head><base href="${url}"></head><body><h1>${title}</h1>${body}</body></html>` };
@@ -11,14 +12,21 @@ function capture(url, title, body) {
 test('imported editor keeps project changes isolated and exports edited pages', async t => {
   const bundle = await build({ logLevel: 'error', build: { write: false } });
   const assets = new Map(bundle.output.map(file => ['/' + file.fileName, file.code ?? file.source]));
-  const server = createServer((request, response) => {
+  const app = express();
+  app.use(express.json({ limit: '30mb' }));
+  app.use('/api', api);
+  app.use((request, response) => {
     const path = request.url === '/' ? '/index.html' : request.url;
     const type = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html';
     const asset = assets.get(path);
     response.writeHead(asset === undefined ? 404 : 200, { 'Content-Type': type });
     response.end(asset);
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => {
+    server.once('listening', resolve);
+    server.once('error', reject);
+  });
   t.after(() => server.close());
   const browser = await chromium.launch({ executablePath: process.env.TEST_CHROMIUM_PATH });
   t.after(() => browser.close());
@@ -49,12 +57,27 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   let exported;
   await page.route('**/api/export', route => {
     exported = route.request().postDataJSON();
-    return route.fulfill({ body: 'ZIP response fixture' });
+    return route.continue();
   });
-  await page.goto('http://127.0.0.1:' + server.address().port);
+  const baseUrl = 'http://127.0.0.1:' + server.address().port;
+  await page.goto(baseUrl);
   const preview = page.frameLocator('iframe');
   const settings = page.getByRole('textbox', { name: 'TEXT', exact: true });
   const blocks = page.getByRole('button', { name: 'Blocks', exact: true });
+
+  await t.test('preserves invalid crawl and missing job response contracts', async () => {
+    const invalid = await fetch(baseUrl + '/api/crawl', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'invalid' }),
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: 'Enter a valid website URL.' });
+
+    const missing = await fetch(baseUrl + '/api/jobs/missing');
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: 'Project not found.' });
+  });
 
   async function importSite(url) {
     await page.getByRole('textbox', { name: 'WordPress website URL' }).fill(url);
@@ -68,6 +91,18 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await page.getByText('NO SESSION EDITS').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Undo' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Redo' }).isDisabled(), true);
+  });
+
+  await t.test('applies the desktop, tablet, and mobile iframe sizes', async () => {
+    const buttons = page.locator('.devices button');
+    for (const [index, width, height] of [[1, 768, 1024], [2, 390, 844], [0, 1440, 900]]) {
+      await buttons.nth(index).click();
+      await page.waitForFunction(({ width, height }) => {
+        const frame = document.querySelector('.preview iframe');
+        return frame.clientWidth === width && frame.clientHeight === height;
+      }, { width, height });
+      await preview.getByRole('heading', { name: 'Alpha home' }).waitFor();
+    }
   });
 
   await t.test('preserves inline markup and edits empty elements', async () => {
@@ -98,8 +133,15 @@ test('imported editor keeps project changes isolated and exports edited pages', 
 
   await t.test('downloads edited active and inactive pages without editor markers', async () => {
     const download = page.waitForEvent('download');
+    const zipResponse = page.waitForResponse('**/api/export');
     await page.getByRole('button', { name: 'Download React ZIP' }).click();
     assert.equal((await download).suggestedFilename(), 'alpha-test-react.zip');
+    const response = await zipResponse;
+    assert.equal(response.status(), 200);
+    assert.equal(response.headers()['content-disposition'], 'attachment; filename="alpha-test-react.zip"');
+    const zip = await response.body();
+    assert.equal(zip.subarray(0, 4).toString('hex'), '504b0304');
+    assert.equal(zip.includes(Buffer.from('src/pages.js')), true);
     const { default: pages } = await import('data:text/javascript;base64,' + Buffer.from(exported.files['src/pages.js']).toString('base64'));
     assert.match(pages[0].html, /<strong>strong<\/strong>/);
     assert.match(pages[0].html, /Previously empty/);
@@ -112,6 +154,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await preview.getByText('Edited team').waitFor();
     await preview.locator('#team').dblclick();
     await settings.waitFor();
+    await page.locator('.devices button').nth(2).click();
     await page.locator('.editor-top .brand').click();
     await importSite(beta);
     await preview.getByRole('heading', { name: 'Beta home' }).waitFor();
@@ -120,6 +163,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(await settings.count(), 0);
     assert.equal(await page.locator('.mock-site').count(), 0);
     assert.equal(await preview.getByText('Previously empty').count(), 0);
+    assert.equal(await page.locator('.preview.desktop').count(), 1);
   });
 
   await t.test('handles a result without captured pages on the import screen', async () => {
