@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Download, Eye, LayoutTemplate, Monitor, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
+import { Ban, Download, Eye, LayoutTemplate, Monitor, Plus, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
 import EditorCanvas from './EditorCanvas.jsx';
 import EditorSidebar from './EditorSidebar.jsx';
 import PropertyInspector from './PropertyInspector.jsx';
 import { downloadProject } from './exportProject.js';
 import { useCapturedFrame } from './useCapturedFrame.js';
+import { useInsertDrag } from './useInsertDrag.js';
 import { createEditorHistory, handleHistoryShortcut } from './editorHistory.js';
 import './editor.css';
 
@@ -13,6 +14,30 @@ const devices = [
   { name: 'Tablet', Icon: Tablet, width: 768, height: 1024 },
   { name: 'Mobile', Icon: Smartphone, width: 390, height: 844 },
 ];
+
+function InsertFeedback({ visual }) {
+  if (!visual) return null;
+  const { indicator, placement, position, name, Icon, x, y } = visual;
+  const Status = placement ? Plus : Ban;
+  return (
+    <div className="insert-feedback" aria-hidden="true">
+      <div className="insert-drag-shield"/>
+      {indicator && (
+        <div
+          className="insert-indicator"
+          data-placement={placement ? position : 'invalid'}
+          style={{ left: indicator.left, top: indicator.top,
+            width: Math.max(0, indicator.right - indicator.left), height: Math.max(0, indicator.bottom - indicator.top) }}
+        />
+      )}
+      <div
+        className="insert-drag-preview"
+        data-valid={Boolean(placement)}
+        style={{ left: Math.max(4, Math.min(x + 14, window.innerWidth - 160)), top: Math.max(4, Math.min(y + 14, window.innerHeight - 46)) }}
+      ><Icon/>{name}<Status/></div>
+    </div>
+  );
+}
 
 export default function EditorWorkspace({ project, onClose }) {
   const { pages, host } = project;
@@ -72,10 +97,11 @@ export default function EditorWorkspace({ project, onClose }) {
     return () => window.removeEventListener('keydown', onHistoryKey);
   }, [onHistoryKey]);
 
-  const { frame, addBlock, updateText, setReadOnly, selectElement } = useCapturedFrame({
+  const { frame, insertBlock, updateText, setReadOnly, selectElement } = useCapturedFrame({
     pages, pageIndex, frameVersion, history, restoreSelection, onSelectPage: selectPage, onSelection: setSelection,
     onTree: setTree, onEdit: recordEdit, onEndEdit: endEdit, onHistoryKey, onReady: setReadyPage,
   });
+  const insertion = useInsertDrag({ frame, enabled: isReady && !isPreview, onInsert: insertBlock });
 
   const togglePreview = useCallback(() => {
     endEdit();
@@ -152,7 +178,7 @@ export default function EditorWorkspace({ project, onClose }) {
       <div className="edit-layout">
         <div className="editor-sidebar-slot" hidden={isPreview}>
           <EditorSidebar
-            pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} onAddBlock={addBlock}
+            pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} insertion={insertion}
             canInsert={isReady} tree={tree} selectedId={selection?.id} onSelectElement={selectElement}
           />
         </div>
@@ -163,7 +189,6 @@ export default function EditorWorkspace({ project, onClose }) {
           device={device}
           isReady={isReady}
           onZoomChange={setZoom}
-          onAddBlock={isPreview || !isReady ? null : addBlock}
         />
         {!isPreview && (
           <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText} onBlur={endEdit}/>
@@ -176,6 +201,7 @@ export default function EditorWorkspace({ project, onClose }) {
         <span className="editor-metrics">{device.width} × {device.height} <span>·</span> {Math.round(zoom * 100)}%</span>
       </footer>
       {notice && <p className="editor-notice" role="status">{notice}</p>}
+      <InsertFeedback visual={insertion.visual}/>
     </div>
   );
 }

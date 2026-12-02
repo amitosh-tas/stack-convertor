@@ -194,7 +194,37 @@
 .insert-group { margin-top: 16px; }
 .insert-group h2 { margin: 0 8px 6px; color: var(--muted); font-size: .9rem; font-weight: 600; }
 .insert-group button { min-height: 34px; }
+.insert-group button:not(:disabled) { cursor: grab; touch-action: none; user-select: none; }
+.insert-group button:active:not(:disabled) { cursor: grabbing; }
 .insert-group button svg:last-child { margin-left: auto; color: var(--muted); }
+
+.insert-drag-shield { position: fixed; inset: 0; z-index: 5; cursor: grabbing; }
+.insert-indicator, .insert-drag-preview { position: fixed; z-index: 6; pointer-events: none; }
+.insert-indicator { background: var(--accent); }
+.insert-indicator[data-placement="inside"] {
+  border: 2px solid var(--accent);
+  background: #5544d31c;
+}
+.insert-indicator[data-placement="invalid"] {
+  border: 1px dashed #bb3c4c;
+  background: #bb3c4c16;
+}
+.insert-drag-preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 156px;
+  padding: 7px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: .9rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.insert-drag-preview[data-valid="false"] { border-color: #bb3c4c; color: #a32c3b; }
+.insert-drag-preview svg { width: 15px; height: 15px; }
 
 .editor-empty { display: grid; justify-items: start; gap: 9px; padding: 18px 14px; }
 .editor-empty > svg {

@@ -4,7 +4,7 @@ import { ExternalLink, Globe2, LoaderCircle, Maximize, Minus, Plus } from 'lucid
 const minimumZoom = 0.15;
 const maximumZoom = 2;
 
-export default function EditorCanvas({ source, frameKey, frame, device, isReady, onZoomChange, onAddBlock }) {
+export default function EditorCanvas({ source, frameKey, frame, device, isReady, onZoomChange }) {
   const canvas = useRef(null);
   const [fitZoom, setFitZoom] = useState(1);
   const [manualZoom, setManualZoom] = useState(null);
@@ -42,12 +42,6 @@ export default function EditorCanvas({ source, frameKey, frame, device, isReady,
     canvas.current.scrollTo(0, 0);
   }
 
-  function dropBlock(event) {
-    event.preventDefault();
-    const type = event.dataTransfer.getData('type');
-    if (type) onAddBlock?.(type);
-  }
-
   return (
     <main className="editor-canvas">
       <div className="canvas-toolbar">
@@ -64,7 +58,7 @@ export default function EditorCanvas({ source, frameKey, frame, device, isReady,
           <button className="editor-icon canvas-fit" aria-label="Fit to canvas" title="Fit to canvas" aria-pressed={fitting} onClick={fitToCanvas}><Maximize aria-hidden="true"/></button>
         </div>
       </div>
-      <div className="canvas" ref={canvas} onDragOver={event => event.preventDefault()} onDrop={dropBlock} aria-busy={!isReady}>
+      <div className="canvas" ref={canvas} aria-busy={!isReady}>
         <div className="canvas-content" style={{ '--frame-width': width * zoom + 'px', '--frame-height': height * zoom + 'px' }}>
           <div className={'preview ' + device.name.toLowerCase()}>
             <iframe

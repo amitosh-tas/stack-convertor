@@ -34,6 +34,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   const alpha = 'https://alpha.test/';
   const beta = 'https://beta.test/';
   const historySite = 'https://history.test/';
+  const dragSite = 'https://drag.test/';
   const projects = {
     alpha: [
       capture(alpha, 'Alpha home', '<main id="content"><section id="story"><div id="copy"><p id="formatted">Keep <strong>bold</strong> and <em>italic</em>.</p><p id="empty"></p><a href="/about?view=team">Team</a><img alt="Cover image" width="32" height="32"></div></section></main>'),
@@ -46,6 +47,13 @@ test('imported editor keeps project changes isolated and exports edited pages', 
       capture(historySite, 'History home', '<p id="history-copy">Original copy</p>'),
       capture(historySite + 'second', 'History second', '<p id="second-copy">Second copy</p>'),
     ],
+    drag: [capture(dragSite, 'Drag layout',
+      '<main id="drag-main"><section id="outer"><div id="inner" style="width:min(700px,100%);box-sizing:border-box;padding:24px 70px;min-height:240px;border:1px solid #aaa">' +
+      '<p id="first" style="padding:8px;height:42px">First marker</p><p id="second" style="padding:8px;height:42px">Second marker</p></div>' +
+      '<p id="guard"><button id="protected-button" type="button">Protected button</button>' +
+      '<img id="protected-image" alt="Protected image" width="48" height="48"></p></section>' +
+      '<div style="height:950px"></div><section id="bottom" style="height:180px">Bottom container</section>' +
+      '<div style="height:160px"></div></main>')],
     empty: [{ url: 'https://empty.test/', html: '' }],
   };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -247,10 +255,11 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await headline.waitFor();
     const insertedId = await headline.getAttribute('data-stack-element-id');
     assert.ok(insertedId);
-    assert.equal(await settings.inputValue(), 'Your new headline');
     await page.getByRole('tab', { name: 'Layers' }).click();
-    const inserted = page.getByRole('treeitem', { name: 'Heading 1 <h1>', selected: true });
+    const inserted = page.getByRole('treeitem', { name: 'Hero <section>', selected: true });
     await inserted.waitFor();
+    await headline.click();
+    assert.equal(await settings.inputValue(), 'Your new headline');
     await pages.click();
     await page.getByRole('button', { name: 'Alpha work', exact: true }).click();
     await preview.getByRole('heading', { name: 'Alpha work' }).waitFor();
@@ -468,5 +477,123 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(await undo.isDisabled(), true);
     assert.equal(await redo.isDisabled(), true);
     await page.getByText('No session edits').waitFor();
+  });
+
+  const dragPreview = page.locator('.insert-drag-preview');
+  const indicator = position => page.locator('.insert-indicator[data-placement="' + position + '"]');
+  async function startDrag(name) {
+    const item = page.getByRole('button', { name, exact: true });
+    await item.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await item.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+  }
+  async function moveDrag(target, xRatio, yRatio) {
+    const { x, y, width, height } = await target.boundingBox();
+    await page.mouse.move(x + width * xRatio, y + height * yRatio, { steps: 12 });
+  }
+
+  await t.test('rejects invalid nested drops, clears canceled gestures and hides Insert in Preview', async () => {
+    await page.getByRole('button', { name: 'Back to import' }).click();
+    await importSite(dragSite);
+    await preview.getByRole('heading', { name: 'Drag layout' }).waitFor();
+    await insertTab.click();
+
+    await startDrag('Heading');
+    await moveDrag(preview.locator('#protected-button'), .8, .5);
+    await indicator('invalid').waitFor();
+    await page.mouse.up();
+    await dragPreview.waitFor({ state: 'hidden' });
+    assert.equal(await preview.getByRole('heading', { name: 'New heading' }).count(), 0);
+    assert.equal(await undo.isDisabled(), true);
+
+    await startDrag('Link');
+    await moveDrag(preview.locator('#protected-button'), .8, .5);
+    await indicator('after').waitFor();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await dragPreview.waitFor({ state: 'hidden' });
+    assert.equal(await preview.getByRole('link', { name: 'Read more' }).count(), 0);
+    assert.equal(await undo.isDisabled(), true);
+
+    await startDrag('Heading');
+    await moveDrag(preview.locator('#protected-image'), .5, .5);
+    await indicator('invalid').waitFor();
+    await page.mouse.up();
+    assert.equal(await undo.isDisabled(), true);
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: 'Heading', exact: true }).isVisible(), false);
+    assert.equal(await dragPreview.isVisible(), false);
+    await page.getByRole('button', { name: 'Exit preview', exact: true }).click();
+  });
+
+  await t.test('places real pointer drops before, inside and after nested elements at non-default zoom', async () => {
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+    const inner = preview.locator('#inner');
+    await startDrag('Heading');
+    await moveDrag(preview.locator('#first'), .5, .1);
+    await indicator('before').waitFor();
+    await page.mouse.up();
+    await inner.locator('h2 + #first').waitFor();
+
+    await startDrag('Divider');
+    await moveDrag(preview.locator('#second'), .5, .9);
+    await indicator('after').waitFor();
+    await page.mouse.up();
+    await inner.locator('#second + hr').waitFor();
+
+    await startDrag('About');
+    await moveDrag(inner, .06, .5);
+    await indicator('inside').waitFor();
+    await page.mouse.up();
+    const about = inner.locator('section[aria-label="About"]');
+    await about.waitFor();
+    const id = await about.getAttribute('data-stack-element-id');
+    assert.ok(id);
+    assert.notEqual(await about.locator('h2').getAttribute('data-stack-element-id'), id);
+    assert.equal(await about.getAttribute('data-stack-selected'), '');
+    await layersTab.click();
+    await page.getByRole('treeitem', { name: 'About <section>', selected: true }).waitFor();
+    await undo.click();
+    await about.waitFor({ state: 'detached' });
+    await inner.locator('#second + hr').waitFor();
+    assert.equal(await inner.locator('h2 + #first, #second + hr').count(), 2);
+    await redo.click();
+    await about.waitFor();
+    assert.equal(await about.getAttribute('data-stack-element-id'), id);
+    await page.getByRole('button', { name: 'Fit to canvas' }).click();
+  });
+
+  await t.test('auto-scrolls the iframe during a drag and exports nested placements in DOM order', async () => {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await insertTab.click();
+    await startDrag('Testimonials');
+    const frameBounds = await page.locator('.preview iframe').boundingBox();
+    const canvasBounds = await page.locator('.canvas').boundingBox();
+    await page.mouse.move(frameBounds.x + frameBounds.width / 2,
+      Math.min(frameBounds.y + frameBounds.height, canvasBounds.y + canvasBounds.height) - 8, { steps: 12 });
+    const bottom = preview.locator('#bottom');
+    await page.waitForFunction(() => {
+      const iframe = document.querySelector('.preview iframe');
+      const win = iframe.contentWindow;
+      return win.scrollY > 0 && iframe.contentDocument.querySelector('#bottom').getBoundingClientRect().bottom < win.innerHeight - 30;
+    });
+    await moveDrag(bottom, .7, .5);
+    await indicator('inside').waitFor();
+    await page.mouse.up();
+    await bottom.locator('section[aria-label="Testimonials"]').waitFor();
+
+    await preview.locator('#first').click();
+    await page.getByRole('button', { name: 'Paragraph', exact: true }).press('Enter');
+    await preview.locator('#first + p').filter({ hasText: 'Write a short paragraph here.' }).waitFor();
+    const current = await readHistoryExport();
+    const order = await page.evaluate(html => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      return [...doc.querySelector('#inner').children].map(node => node.id || node.getAttribute('aria-label') || node.localName);
+    }, current[0].html);
+    assert.deepEqual(order, ['h2', 'first', 'p', 'second', 'hr', 'About']);
+    assert.match(current[0].html, /id="bottom"[^>]*>Bottom container<section[^>]*aria-label="Testimonials"/);
+    assert.doesNotMatch(current[0].html, /data-stack-|contenteditable/);
   });
 });

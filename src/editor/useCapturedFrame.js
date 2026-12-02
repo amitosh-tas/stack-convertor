@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { editText } from './editText.js';
+import { clickPlacement, insertTemplate } from './insertion.js';
 import { buildElementTree, editableSelector, elementIdAttribute, inspectElement } from './elements.js';
 
 const selectedAttribute = 'data-stack-selected';
@@ -30,38 +31,6 @@ function matchesPage(url, target) {
   const normalize = pathname => pathname.replace(/\/+$/, '') || '/';
   return url.origin === target.origin && url.search === target.search &&
     normalize(url.pathname) === normalize(target.pathname);
-}
-
-function appendSection(doc, type) {
-  const section = doc.createElement('section');
-  section.style.cssText = 'padding:56px 8%;margin:0;background:#f5f6f2;color:#1d3027;font:16px/1.6 system-ui,sans-serif';
-
-  const title = doc.createElement(type === 'hero' ? 'h1' : 'h2');
-  title.textContent = type === 'hero' ? 'Your new headline' : 'A new section';
-  title.style.cssText = 'font-size:clamp(28px,4vw,52px);margin:0 0 12px';
-
-  const body = doc.createElement('p');
-  body.textContent = 'Click here to add your text.';
-  body.style.cssText = 'max-width:680px;margin:0 0 12px';
-  section.append(title, body);
-
-  if (type === 'image') {
-    const image = doc.createElement('img');
-    image.alt = '';
-    image.src = '';
-    image.style.cssText = 'display:block;width:100%;min-height:160px;object-fit:cover;background:#e1e7df';
-    section.append(image);
-  }
-
-  if (type === 'cta') {
-    const button = doc.createElement('button');
-    button.textContent = 'Get started';
-    button.style.cssText = 'padding:12px 20px;background:#193a2f;color:white;border:0;border-radius:4px';
-    section.append(button);
-  }
-
-  doc.body.append(section);
-  return title;
 }
 
 export function useCapturedFrame({
@@ -269,10 +238,11 @@ export function useCapturedFrame({
       structureObserver.observe(doc.body, { childList: true, subtree: true });
       active.current = {
         doc, select, clearIndicators,
-        add(type) {
-          const title = appendSection(doc, type);
+        insert(type, placement) {
+          const element = insertTemplate(doc, type, placement ?? clickPlacement(doc, selected, type));
+          if (!element) return;
           refreshTreeIfNeeded();
-          select(title.getAttribute(elementIdAttribute), { edit: true });
+          select(element.getAttribute(elementIdAttribute), { scroll: true });
           save();
         },
         update(value) {
@@ -334,7 +304,7 @@ export function useCapturedFrame({
   return {
     frame, setReadOnly,
     selectElement: id => withFrame(current => current.select(id, { scroll: true })),
-    addBlock: type => withFrame(current => current.add(type)),
+    insertBlock: (type, placement) => withFrame(current => current.insert(type, placement)),
     updateText: value => withFrame(current => current.update(value)),
   };
 }

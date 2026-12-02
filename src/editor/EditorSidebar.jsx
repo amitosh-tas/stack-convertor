@@ -1,14 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { FileText, Heading, Image, LayoutTemplate, ListPlus, Megaphone, PanelTop, Search, Text } from 'lucide-react';
+import { Box, FileText, Heading, Image, Info, LayoutTemplate, Link2, ListPlus, Megaphone, MessageSquareQuote, Minus, MousePointer2, PanelBottom, PanelTop, Search, Space, Text } from 'lucide-react';
+import { insertionLibrary } from './insertion.js';
 import LayersTree from './LayersTree.jsx';
 
 const tabs = ['Pages', 'Layers', 'Insert'];
-const library = [
-  ['Elements', [['Heading', 'heading', Heading], ['Text', 'text', Text], ['Image', 'image', Image]]],
-  ['Sections', [['Hero', 'hero', PanelTop], ['Features', 'features', LayoutTemplate], ['Call to action', 'cta', Megaphone]]],
-];
+const icons = {
+  heading: Heading, text: Text, button: MousePointer2, image: Image, link: Link2, container: Box,
+  divider: Minus, spacer: Space, hero: PanelTop, features: LayoutTemplate, about: Info,
+  testimonials: MessageSquareQuote, cta: Megaphone, footer: PanelBottom,
+};
 
-export default function EditorSidebar({ pages, pageIndex, onSelectPage, onAddBlock, canInsert, tree, selectedId, onSelectElement }) {
+export default function EditorSidebar({ pages, pageIndex, onSelectPage, insertion, canInsert, tree, selectedId, onSelectElement }) {
   const [tab, setTab] = useState('Pages');
   const [filter, setFilter] = useState('');
   const tabList = useRef(null);
@@ -79,27 +81,30 @@ export default function EditorSidebar({ pages, pageIndex, onSelectPage, onAddBlo
           <Search aria-hidden="true"/>
           <input aria-label="Search insert library" placeholder="Search library…" value={filter} onChange={event => setFilter(event.target.value)}/>
         </label>
-        {library.map(([group, items]) => {
+        {insertionLibrary.map(([group, items]) => {
           const matches = items.filter(([name]) => name.toLowerCase().includes(query));
           if (!matches.length) return null;
           return (
             <section className="insert-group" key={group}>
               <h2>{group}</h2>
-              {matches.map(([name, type, Icon]) => (
-                <button
-                  key={type}
-                  draggable={canInsert}
-                  disabled={!canInsert}
-                  onDragStart={event => event.dataTransfer.setData('type', type)}
-                  onClick={() => onAddBlock(type)}
-                >
-                  <Icon aria-hidden="true"/> {name}<ListPlus aria-hidden="true"/>
-                </button>
-              ))}
+              {matches.map(([name, type]) => {
+                const Icon = icons[type];
+                return (
+                  <button
+                    key={type}
+                    disabled={!canInsert}
+                    title={'Drag to the canvas or click to insert ' + name.toLowerCase()}
+                    onPointerDown={event => insertion.start(event, type, name, Icon)}
+                    onClick={event => insertion.click(event, type)}
+                  >
+                    <Icon aria-hidden="true"/> {name}<ListPlus aria-hidden="true"/>
+                  </button>
+                );
+              })}
             </section>
           );
         })}
-        {!library.some(([, items]) => items.some(([name]) => name.toLowerCase().includes(query))) &&
+        {!insertionLibrary.some(([, items]) => items.some(([name]) => name.toLowerCase().includes(query))) &&
           <p className="editor-page-limit" role="status">No items match your search.</p>}
       </div>
     </aside>
