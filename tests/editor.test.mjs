@@ -77,6 +77,15 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     const missing = await fetch(baseUrl + '/api/jobs/missing');
     assert.equal(missing.status, 404);
     assert.deepEqual(await missing.json(), { error: 'Project not found.' });
+
+    const invalidZip = await fetch(baseUrl + '/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: { '../note.txt': 'fixture' } }),
+    });
+    assert.equal(invalidZip.status, 400);
+    assert.deepEqual(await invalidZip.json(), { error: 'Invalid export file path.' });
+    assert.equal(invalidZip.headers.has('content-disposition'), false);
   });
 
   async function importSite(url) {
@@ -89,6 +98,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
 
   await t.test('reports session status and disables imported history controls', async () => {
     await page.getByText('NO SESSION EDITS').waitFor();
+    assert.equal(await page.locator('.preview iframe').getAttribute('sandbox'), 'allow-same-origin');
     assert.equal(await page.getByRole('button', { name: 'Undo' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Redo' }).isDisabled(), true);
   });
@@ -142,6 +152,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     const zip = await response.body();
     assert.equal(zip.subarray(0, 4).toString('hex'), '504b0304');
     assert.equal(zip.includes(Buffer.from('src/pages.js')), true);
+    assert.match(exported.files['src/App.jsx'], /sandbox="allow-popups allow-popups-to-escape-sandbox"/);
     const { default: pages } = await import('data:text/javascript;base64,' + Buffer.from(exported.files['src/pages.js']).toString('base64'));
     assert.match(pages[0].html, /<strong>strong<\/strong>/);
     assert.match(pages[0].html, /Previously empty/);

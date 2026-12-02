@@ -14,7 +14,7 @@ function clearSelection(root) {
 function activateElement(element) {
   clearSelection(element.ownerDocument);
   element.setAttribute('data-stack-selected', '');
-  element.setAttribute('contenteditable', 'true');
+  element.setAttribute('contenteditable', 'plaintext-only');
   element.focus();
 }
 
@@ -92,6 +92,11 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
           try {
             target = new URL(link.href, doc.baseURI);
           } catch {
+            event.preventDefault();
+            return;
+          }
+          if (!['http:', 'https:', 'mailto:', 'tel:'].includes(target.protocol) || target.username || target.password) {
+            event.preventDefault();
             return;
           }
           if (target.hash && matchesPage(new URL(source.url), target)) return;
@@ -99,7 +104,7 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
           event.preventDefault();
           event.stopPropagation();
           if (index >= 0) onSelectPage(index);
-          else window.open(target.href, '_blank', 'noopener');
+          else window.open(target.href, '_blank', 'noopener,noreferrer');
           return;
         }
 

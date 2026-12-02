@@ -1,35 +1,40 @@
 import { chromium } from 'playwright';
+import { startCrawlProxy } from './crawlProxy.js';
+import { parsePublicUrl } from './publicUrl.js';
+import { sanitizeCapture } from './sanitizeCapture.js';
 
 const pageLimit = 12;
 
-function captureDocument() {
-  const doc = document.documentElement.cloneNode(true);
-  doc.querySelectorAll('script,noscript').forEach(element => element.remove());
-  let base = doc.querySelector('head base');
-  if (!base) {
-    base = document.createElement('base');
-    doc.querySelector('head')?.prepend(base);
-  }
-  base.href = location.href;
-
-  const scrollFix = document.createElement('style');
-  scrollFix.textContent = 'html,body{height:auto!important;min-height:100%!important;overflow-x:hidden!important;overflow-y:auto!important;touch-action:auto!important}html.fp-enabled,body.fp-enabled,.fp-enabled body{height:auto!important;overflow:auto!important;touch-action:auto!important}#fullpage{height:auto!important;transform:none!important}.fp-section{position:relative!important;height:auto!important;min-height:100vh!important;transform:none!important}.fp-tableCell{display:table-cell!important;height:100vh!important;vertical-align:middle!important}.fp-scrollable{height:auto!important;overflow:visible!important}.fp-scroller{transform:none!important;transition:none!important}';
-  doc.querySelector('head')?.append(scrollFix);
-
+export function crawlBrowserOptions(proxy) {
   return {
-    title: document.title,
-    description: document.querySelector('meta[name="description"]')?.content || '',
-    html: '<!doctype html>\n' + doc.outerHTML,
-    css: Array.from(document.querySelectorAll('link[rel="stylesheet"]'), link => link.href),
-    links: Array.from(document.querySelectorAll('a[href]'), link => link.href),
+    headless: true,
+    chromiumSandbox: true,
+    proxy,
+    args: [
+      '--disable-quic',
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    ],
   };
 }
 
 export async function crawlWebsite(origin, onPage) {
+  const proxy = await startCrawlProxy();
   let browser;
   try {
-    browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    browser = await chromium.launch(crawlBrowserOptions(proxy.settings));
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      serviceWorkers: 'block',
+    });
+    const page = await context.newPage();
+    const captureContext = await browser.newContext({
+      offline: true,
+      javaScriptEnabled: false,
+      serviceWorkers: 'block',
+    });
+    await captureContext.route('**/*', route => route.abort());
+    const capturePage = await captureContext.newPage();
     const queue = [origin.href];
     const visited = new Set();
 
@@ -39,9 +44,15 @@ export async function crawlWebsite(origin, onPage) {
       visited.add(url);
 
       try {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        if (response?.headers()['x-stack-crawl-blocked'] === '1') {
+          throw new Error('The destination is blocked by the crawl network policy.');
+        }
         await page.waitForTimeout(700);
-        const { links, ...capture } = await page.evaluate(captureDocument);
+        const { links, ...capture } = await capturePage.evaluate(sanitizeCapture, {
+          html: await page.content(),
+          url: parsePublicUrl(page.url()).href,
+        });
         const image = await page.screenshot({ type: 'jpeg', quality: 60, fullPage: true });
 
         for (const href of links) {
@@ -65,5 +76,6 @@ export async function crawlWebsite(origin, onPage) {
     }
   } finally {
     await browser?.close().catch(() => {});
+    await proxy.close();
   }
 }

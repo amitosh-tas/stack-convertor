@@ -59,7 +59,7 @@ export default function EditorWorkspace({ project, onClose }) {
   });
 
   function openSource() {
-    window.open(source.url, '_blank');
+    window.open(source.url, '_blank', 'noopener,noreferrer');
   }
 
   async function exportProject() {

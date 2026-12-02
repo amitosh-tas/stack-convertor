@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { createJob, getJob, runJob } from './jobs.js';
 import { parsePublicUrl } from './publicUrl.js';
-import { streamZip } from './zip.js';
+import { streamZip, validateExport } from './zip.js';
 
 const api = Router();
 
@@ -28,8 +28,13 @@ api.get('/jobs/:id', (request, response) => {
 });
 
 api.post('/export', (request, response) => {
-  const { name = 'converted-site', files = {} } = request.body || {};
-  streamZip(response, name, files);
+  let archive;
+  try {
+    archive = validateExport(request.body);
+  } catch (error) {
+    return response.status(400).json({ error: error.message });
+  }
+  streamZip(response, archive);
 });
 
 export default api;

@@ -60,7 +60,8 @@ export default function EditorCanvas({
             key={pageIndex}
             ref={frame}
             title="Crawled WordPress preview"
-            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+            sandbox="allow-same-origin"
+            referrerPolicy="no-referrer"
           />
         </div>
       </div>

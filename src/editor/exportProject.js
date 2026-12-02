@@ -18,7 +18,13 @@ export default function App() {
           </button>
         ))}
       </nav>
-      <iframe title={page.title} srcDoc={page.html} style={{ border: 0, flex: 1, width: '100%' }}/>
+      <iframe
+        title={page.title}
+        srcDoc={page.html}
+        sandbox="allow-popups allow-popups-to-escape-sandbox"
+        referrerPolicy="no-referrer"
+        style={{ border: 0, flex: 1, width: '100%' }}
+      />
     </div>
   );
 }
