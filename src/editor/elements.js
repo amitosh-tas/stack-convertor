@@ -53,11 +53,16 @@ export function getAncestors(tree, id) {
 }
 
 export function inspectElement(element, node) {
-  const attributes = ['id', 'class', 'role', 'aria-label', 'href', 'src', 'alt', 'type', 'name']
+  const attributes = ['id', 'class', 'title', 'role', 'aria-label', 'href', 'target', 'src', 'alt', 'type', 'name', 'value', 'disabled']
     .filter(name => element.hasAttribute(name))
     .map(name => [name, element.getAttribute(name)]);
   return {
     ...node, attributes,
-    text: element.matches(editableSelector) ? element.textContent : null,
+    text: canEditInspectorText(element) ? element.textContent : null,
   };
+}
+
+export function canEditInspectorText(element) {
+  return element.matches(editableSelector) || (element.matches('a,button') &&
+    !element.querySelector('img,svg,section,div,article,p,h1,h2,h3,h4,h5,h6'));
 }

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { editText } from './editText.js';
 import { clickPlacement, insertTemplate } from './insertion.js';
 import { canChangeElement, canDuplicate, cloneSubtree, movePlacement, relocate } from './hierarchy.js';
-import { buildElementTree, editableSelector, elementIdAttribute, inspectElement } from './elements.js';
+import { buildElementTree, canEditInspectorText, editableSelector, elementIdAttribute, inspectElement } from './elements.js';
+import { changeAttribute, changeStyles, inspectStyles, overrideAttribute, readStyleSources } from './properties.js';
 
 const selectedAttribute = 'data-stack-selected';
 const hoverAttribute = 'data-stack-hover';
@@ -19,9 +20,10 @@ function serializePage(doc, includeExport) {
   // The reload snapshot retains IDs; export uses the same DOM clone with IDs removed.
   const snapshot = { html: '<!doctype html>\n' + html.outerHTML };
   if (includeExport) {
-    html.querySelectorAll('[' + elementIdAttribute + '],[data-stack-added]').forEach(node => {
+    html.querySelectorAll('[' + elementIdAttribute + '],[data-stack-added],[' + overrideAttribute + ']').forEach(node => {
       node.removeAttribute(elementIdAttribute);
       node.removeAttribute('data-stack-added');
+      node.removeAttribute(overrideAttribute);
     });
     snapshot.exportHtml = '<!doctype html>\n' + html.outerHTML;
   }
@@ -62,6 +64,7 @@ export function useCapturedFrame({
       const allocateId = () => 'element-' + ++nextId.current;
       let registry = buildElementTree(doc, allocateId);
       let selected = null;
+      let styleSources = null;
       let hovered = null;
       let paintRequest = 0;
 
@@ -121,15 +124,24 @@ export function useCapturedFrame({
           selected.removeAttribute(selectedAttribute);
           selected.removeAttribute('contenteditable');
           selected = null;
+          styleSources = null;
         }
         label.hidden = true;
       }
 
       function publishSelection() {
         const node = registry.tree.nodes.get(selected?.getAttribute(elementIdAttribute));
-        onSelection(node ? inspectElement(selected, node) : null);
+        if (node && !styleSources) styleSources = readStyleSources(selected);
+        onSelection(node ? { ...inspectElement(selected, node), styles: inspectStyles(selected, styleSources) } : null);
         if (node) label.textContent = node.name + ' · <' + node.tag + '>';
         scheduleLabel();
+      }
+
+      function refreshStyleInspection() {
+        if (selected && !readOnly.current) {
+          styleSources = null;
+          publishSelection();
+        } else scheduleLabel();
       }
 
       function select(id, { scroll = false, edit = false } = {}) {
@@ -197,6 +209,7 @@ export function useCapturedFrame({
       }
 
       function refreshTree() {
+        styleSources = null;
         registry = buildElementTree(doc, allocateId, registry.elements);
         onTree(registry.tree);
         if (selected && registry.elements.get(selected.getAttribute(elementIdAttribute)) !== selected) {
@@ -297,10 +310,22 @@ export function useCapturedFrame({
           return finishStructure(element);
         },
         update(value) {
-          if (!selected?.matches(editableSelector)) return;
+          if (!selected || !canEditInspectorText(selected)) return;
           editText(selected, value);
           publishSelection();
           save({ group: 'inspector-text:' + selected.getAttribute(elementIdAttribute) });
+        },
+        property(id, change) {
+          if (selected?.getAttribute(elementIdAttribute) !== id) return { error: 'Select the element again.' };
+          const result = change.kind === 'style'
+            ? changeStyles(selected, change.values)
+            : changeAttribute(selected, change.name, change.value);
+          if (!result.changed) return result;
+          if (change.kind === 'attribute') styleSources = null;
+          if (result.structure) refreshTree();
+          publishSelection();
+          save({ group: change.group ? 'property:' + id + ':' + change.group : null });
+          return result;
         },
       };
 
@@ -311,7 +336,7 @@ export function useCapturedFrame({
       doc.addEventListener('pointerover', handlePointer, true);
       doc.addEventListener('pointerout', handlePointerExit, true);
       doc.addEventListener('scroll', scheduleLabel, true);
-      win.addEventListener('resize', scheduleLabel);
+      win.addEventListener('resize', refreshStyleInspection);
       if (!history.current(pageIndex)) history.initialize(pageIndex, serializePage(doc, false));
       onTree(registry.tree);
       const selectionId = restoreSelection.current;
@@ -328,7 +353,7 @@ export function useCapturedFrame({
         doc.removeEventListener('pointerover', handlePointer, true);
         doc.removeEventListener('pointerout', handlePointerExit, true);
         doc.removeEventListener('scroll', scheduleLabel, true);
-        win.removeEventListener('resize', scheduleLabel);
+        win.removeEventListener('resize', refreshStyleInspection);
         resize.disconnect();
         structureObserver.disconnect();
         if (paintRequest) win.cancelAnimationFrame(paintRequest);
@@ -360,5 +385,6 @@ export function useCapturedFrame({
     elementActions: id => withFrame(current => current.actions(id)),
     actOnElement: (id, action) => withFrame(current => current.act(id, action)),
     updateText: value => withFrame(current => current.update(value)),
+    updateProperty: (id, change) => withFrame(current => current.property(id, change)),
   };
 }

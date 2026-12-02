@@ -1,5 +1,6 @@
 import { elementIdAttribute } from './elements.js';
 import { destinationFor } from './insertion.js';
+import { rewriteStyleBaseline } from './properties.js';
 
 const htmlNamespace = 'http://www.w3.org/1999/xhtml';
 const structuralParent = {
@@ -92,7 +93,10 @@ export function cloneSubtree(element) {
 
   const base = new URL(doc.baseURI);
   base.hash = '';
+  const rewriteCss = text => text.replace(/url\(\s*(['"]?)#([^\s)'"]+)\1\s*\)/g, (match, quote, id) =>
+    replacements.has(id) ? 'url(' + quote + '#' + replacements.get(id) + quote + ')' : match);
   for (const node of members) {
+    rewriteStyleBaseline(node, rewriteCss);
     for (const attribute of Array.from(node.attributes)) {
       const name = attribute.localName;
       let value = attribute.value;
@@ -110,8 +114,7 @@ export function cloneSubtree(element) {
         } catch { /* Leave malformed references unchanged. */ }
       }
       if (name === 'style' || ['clip-path', 'mask', 'filter', 'fill', 'stroke', 'marker-start', 'marker-mid', 'marker-end'].includes(name)) {
-        value = value.replace(/url\(\s*(['"]?)#([^\s)'"]+)\1\s*\)/g, (match, quote, id) =>
-          replacements.has(id) ? 'url(' + quote + '#' + replacements.get(id) + quote + ')' : match);
+        value = rewriteCss(value);
       }
       if (value !== attribute.value) attribute.value = value;
     }

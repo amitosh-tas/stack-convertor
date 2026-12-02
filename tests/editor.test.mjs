@@ -36,6 +36,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   const historySite = 'https://history.test/';
   const dragSite = 'https://drag.test/';
   const structureSite = 'https://structure.test/';
+  const styleSite = 'https://style.test/';
   const projects = {
     alpha: [
       capture(alpha, 'Alpha home', '<main id="content"><section id="story"><div id="copy"><p id="formatted">Keep <strong>bold</strong> and <em>italic</em>.</p><p id="empty"></p><a href="/about?view=team">Team</a><img alt="Cover image" width="32" height="32"></div></section></main>'),
@@ -65,6 +66,14 @@ test('imported editor keeps project changes isolated and exports edited pages', 
       '<div id="big-list">' + Array.from({ length: 120 }, (_, index) => '<p id="item-' + index + '">Item ' + index + '</p>').join('') +
       '</div><div id="bottom-grid" style="display:grid;grid-template-columns:140px 140px;gap:15px">' +
       '<p id="bottom-a">Bottom alpha</p><p id="bottom-b">Bottom beta</p></div><div style="height:100px"></div></main>')],
+    style: [
+      capture(styleSite, 'Style layout', '<style>.style-parent{font-size:20px;color:rgb(20,40,60)}#styled{letter-spacing:2px}</style>' +
+        '<main class="style-parent"><p id="styled" style="padding:2px 4px 6px 8px">Styled <strong>copy</strong></p>' +
+        '<div id="style-layout" style="padding:12px"><p>First card</p><p>Second card</p></div>' +
+        '<picture><source srcset="first.png 1x"><img id="style-image" alt="Original image" width="80" height="48" sizes="50vw"></picture>' +
+        '<a id="style-link" href="#styled">Original link</a><button id="style-button">Original button</button></main>'),
+      capture(styleSite + 'second', 'Style second', '<p id="other-style" style="font-size:17px">Second page style</p>'),
+    ],
     empty: [{ url: 'https://empty.test/', html: '' }],
   };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -185,7 +194,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     const imageLayer = tree.getByRole('treeitem', { name: 'Cover image <img>' });
     assert.equal(await imageLayer.getAttribute('aria-selected'), 'true');
     await page.getByText('No editable text on this element.').waitFor();
-    await page.getByRole('complementary', { name: 'Property inspector' }).getByText('Cover image', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('textbox', { name: 'Alternative text' }).inputValue(), 'Cover image');
 
     await page.getByRole('button', { name: 'Select parent copy' }).click();
     assert.equal(await preview.locator('#copy').getAttribute('data-stack-selected'), '');
@@ -753,5 +762,172 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(await canvasGrip.isVisible(), false);
     assert.equal(await undo.isDisabled(), true);
     assert.equal(await preview.locator('#references-copy').count(), 0);
+  });
+
+  async function openGroup(name) {
+    const summary = inspector.locator('summary').filter({ hasText: new RegExp('^' + name + '$') });
+    if (!(await summary.evaluate(node => node.parentElement.open))) await summary.click();
+  }
+
+  const field = name => inspector.getByRole('textbox', { name, exact: true });
+  const choice = name => inspector.getByRole('combobox', { name, exact: true });
+  const sourceBadge = property => inspector.locator('[data-property="' + property + '"] .style-source');
+
+  async function waitForStyle(selector, property, value, inline = false) {
+    await page.waitForFunction(({ selector, property, value, inline }) => {
+      const iframe = document.querySelector('.preview iframe');
+      const node = iframe?.contentDocument?.querySelector(selector);
+      if (!node) return false;
+      const style = inline ? node.style : iframe.contentWindow.getComputedStyle(node);
+      return style.getPropertyValue(property) === value;
+    }, { selector, property, value, inline });
+  }
+
+  await t.test('reads computed typography, labels its source and groups live style edits', async () => {
+    await page.getByRole('button', { name: 'Back to import' }).click();
+    await importSite(styleSite);
+    await preview.locator('#styled').click({ position: { x: 5, y: 5 } });
+    await openGroup('Typography');
+    assert.equal(await field('Font size').inputValue(), '20px');
+    assert.equal(await sourceBadge('font-size').textContent(), 'Inherited');
+    assert.equal(await field('Letter spacing').inputValue(), '2px');
+    assert.equal(await sourceBadge('letter-spacing').textContent(), 'Imported / default');
+
+    await field('Font size').fill('28px');
+    await field('Font size').fill('32px');
+    await waitForStyle('#styled', 'font-size', '32px');
+    assert.equal(await sourceBadge('font-size').textContent(), 'Override');
+    await undo.click();
+    await waitForStyle('#styled', 'font-size', '20px');
+    assert.equal(await undo.isDisabled(), true);
+    await redo.click();
+    await waitForStyle('#styled', 'font-size', '32px');
+
+    await inspector.getByLabel('Text color picker', { exact: true }).fill('#456789');
+    await waitForStyle('#styled', 'color', 'rgb(69, 103, 137)');
+    await field('Text color').fill('url(https://example.test/color)');
+    assert.equal(await field('Text color').getAttribute('aria-invalid'), 'true');
+    await waitForStyle('#styled', 'color', 'rgb(69, 103, 137)');
+    await inspector.getByRole('button', { name: 'Reset font size' }).click();
+    await waitForStyle('#styled', 'font-size', '20px');
+    await waitForStyle('#styled', 'color', 'rgb(69, 103, 137)');
+    await preview.locator('#styled strong').waitFor();
+  });
+
+  await t.test('edits linked spacing and appearance and restores the imported shorthand on reset', async () => {
+    await openGroup('Spacing');
+    assert.equal(await field('Padding left').inputValue(), '8px');
+    await inspector.getByRole('button', { name: 'Link padding sides' }).click();
+    await field('Padding top').fill('1rem');
+    for (const side of ['top', 'right', 'bottom', 'left']) await waitForStyle('#styled', 'padding-' + side, '1rem', true);
+    await inspector.getByRole('button', { name: 'Reset padding left' }).click();
+    await waitForStyle('#styled', 'padding-left', '8px');
+    await waitForStyle('#styled', 'padding-right', '1rem', true);
+    await field('Margin left').fill('auto');
+    await waitForStyle('#styled', 'margin-left', 'auto', true);
+
+    await openGroup('Appearance');
+    await field('Background color').fill('#ddeeff');
+    await choice('Border style').selectOption('solid');
+    await field('Border width').fill('2px');
+    await waitForStyle('#styled', 'background-color', 'rgb(221, 238, 255)');
+    await waitForStyle('#styled', 'border-top-width', '2px');
+    const opacity = inspector.getByRole('slider', { name: 'Opacity slider' });
+    await opacity.press('ArrowLeft');
+    await opacity.press('ArrowLeft');
+    await waitForStyle('#styled', 'opacity', '0.98');
+    await undo.click();
+    await waitForStyle('#styled', 'opacity', '1');
+    await waitForStyle('#styled', 'border-top-width', '2px');
+  });
+
+  await t.test('shows relevant flex and grid controls and keeps style history per page', async () => {
+    await preview.locator('#style-layout').click({ position: { x: 5, y: 3 } });
+    await openGroup('Layout');
+    assert.equal(await choice('Flex direction').count(), 0);
+    await choice('Display type').selectOption('flex');
+    await choice('Flex direction').selectOption('column');
+    await choice('Flex wrapping').selectOption('wrap');
+    await choice('Justify content').selectOption('space-between');
+    await choice('Align items').selectOption('center');
+    await field('Gap').fill('12px');
+    await waitForStyle('#style-layout', 'flex-direction', 'column');
+    await waitForStyle('#style-layout', 'gap', '12px');
+
+    await choice('Display type').selectOption('grid');
+    assert.equal(await choice('Flex direction').count(), 0);
+    await field('Grid columns').fill('repeat(2, 1fr)');
+    await field('Grid rows').fill('auto 1fr');
+    await field('Width').fill('50%');
+    await waitForStyle('#style-layout', 'width', '50%', true);
+    await waitForStyle('#style-layout', 'grid-template-columns', 'repeat(2, 1fr)', true);
+    await pagesTab.click();
+    await page.getByRole('button', { name: 'Style second', exact: true }).click();
+    await preview.locator('#other-style').click();
+    await openGroup('Typography');
+    assert.equal(await field('Font size').inputValue(), '17px');
+    assert.equal(await undo.isDisabled(), true);
+    await page.getByRole('button', { name: 'Style layout', exact: true }).click();
+    await waitForStyle('#style-layout', 'display', 'grid');
+    assert.equal(await undo.isEnabled(), true);
+  });
+
+  await t.test('validates contextual image, link and button attributes and exports clean styled markup', async () => {
+    const image = preview.locator('#style-image');
+    await image.click();
+    await field('Image source').fill('data:image/svg+xml,<svg/>');
+    assert.equal(await field('Image source').getAttribute('aria-invalid'), 'true');
+    assert.equal(await image.getAttribute('src'), null);
+    const raster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    await field('Image source').fill(raster);
+    await field('Alternative text').fill('Updated image');
+    await choice('Object fit').selectOption('cover');
+    await field('Object position').fill('25% 75%');
+    assert.equal(await image.getAttribute('src'), raster);
+    assert.equal(await preview.locator('picture source').getAttribute('srcset'), null);
+    await waitForStyle('#style-image', 'object-fit', 'cover');
+
+    const link = preview.locator('#style-link');
+    await link.click();
+    await field('Destination URL').fill('javascript:void(0)');
+    assert.equal(await field('Destination URL').getAttribute('aria-invalid'), 'true');
+    assert.equal(await link.getAttribute('href'), '#styled');
+    await field('Destination URL').fill('/second');
+    await choice('Link target').selectOption('_blank');
+    await inspector.getByRole('textbox', { name: 'Link text', exact: true }).fill('Updated link');
+    assert.equal(await link.getAttribute('href'), styleSite + 'second');
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(await link.textContent(), 'Updated link');
+
+    const button = preview.locator('#style-button');
+    await button.click();
+    await inspector.getByRole('textbox', { name: 'Button text', exact: true }).fill('Updated button');
+    await choice('Button type').selectOption('button');
+    await inspector.getByRole('checkbox', { name: 'Disabled', exact: true }).check();
+    await openGroup('Attributes');
+    await field('HTML ID').fill('styled');
+    assert.equal(await field('HTML ID').getAttribute('aria-invalid'), 'true');
+    await field('Accessible label').fill('Primary action');
+    assert.equal(await button.getAttribute('aria-label'), 'Primary action');
+
+    await preview.locator('#styled').click({ position: { x: 5, y: 5 } });
+    await inspector.getByLabel('Element actions').press('Control+d');
+    await waitForStyle('#styled-copy', 'color', 'rgb(69, 103, 137)');
+    await openGroup('Typography');
+    await inspector.getByRole('button', { name: 'Reset text color' }).click();
+    await waitForStyle('#styled-copy', 'color', 'rgb(20, 40, 60)');
+    await waitForStyle('#styled', 'color', 'rgb(69, 103, 137)');
+
+    const output = await readHistoryExport();
+    const exportedColumns = await page.evaluate(html => (
+      new DOMParser().parseFromString(html, 'text/html').querySelector('#style-layout').style.gridTemplateColumns
+    ), output[0].html);
+    assert.equal(exportedColumns, 'repeat(2, 1fr)');
+    assert.match(output[0].html, /object-fit: cover !important/);
+    assert.match(output[0].html, /Updated button/);
+    assert.match(output[1].html, /font-size:17px/);
+    assert.doesNotMatch(output[0].html, /data-stack-|javascript:|image\/svg\+xml/);
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.equal(await inspector.isVisible(), false);
   });
 });

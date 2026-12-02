@@ -95,7 +95,7 @@ export default function EditorWorkspace({ project, onClose }) {
     return () => window.removeEventListener('keydown', onHistoryKey);
   }, [onHistoryKey]);
 
-  const { frame, insertBlock, updateText, setReadOnly, selectElement, moveElement, elementActions, actOnElement } = useCapturedFrame({
+  const { frame, insertBlock, updateText, updateProperty, setReadOnly, selectElement, moveElement, elementActions, actOnElement } = useCapturedFrame({
     pages, pageIndex, frameVersion, history, restoreSelection, onSelectPage: selectPage, onSelection: setSelection,
     onTree: setTree, onEdit: recordEdit, onEndEdit: endEdit, onHistoryKey, onReady: setReadyPage,
   });
@@ -203,7 +203,7 @@ export default function EditorWorkspace({ project, onClose }) {
         />
         {!isPreview && (
           <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText} onBlur={endEdit}
-            actions={actions} onAction={runAction}/>
+            onPropertyChange={updateProperty} canEdit={canEdit} actions={actions} onAction={runAction}/>
         )}
       </div>
 

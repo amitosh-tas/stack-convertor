@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { ChevronRight, MousePointer2, SlidersHorizontal, Type } from 'lucide-react';
+import { ChevronRight, MousePointer2, SlidersHorizontal } from 'lucide-react';
 import { getAncestors } from './elements.js';
 import ElementActions from './ElementActions.jsx';
+import InspectorFields from './InspectorFields.jsx';
 
-export default function PropertyInspector({ selection, tree, onSelect, onChange, onBlur, actions, onAction }) {
+export default function PropertyInspector({
+  selection, tree, onSelect, onChange, onBlur, onPropertyChange, canEdit, actions, onAction,
+}) {
   const selectionId = selection?.id;
   const ancestors = useMemo(() => getAncestors(tree, selectionId), [tree, selectionId]);
   const breadcrumb = useRef(null);
@@ -32,20 +35,9 @@ export default function PropertyInspector({ selection, tree, onSelect, onChange,
               ))}
             </nav>
             <h3 className="inspector-element-name">{selection.name} <code>&lt;{selection.tag}&gt;</code></h3>
-            {selection.attributes.length > 0 && (
-              <dl className="inspector-attributes">
-                {selection.attributes.map(([name, value]) => (
-                  <React.Fragment key={name}><dt>{name}</dt><dd>{value || '—'}</dd></React.Fragment>
-                ))}
-              </dl>
-            )}
           </section>
-          <section className="inspector-section" aria-labelledby="inspector-content">
-            <h3 id="inspector-content"><Type aria-hidden="true"/> Content</h3>
-            {selection.text === null
-              ? <p className="inspector-hint">No editable text on this element.</p>
-              : <label>Text<textarea rows="6" value={selection.text} onChange={event => onChange(event.target.value)} onBlur={onBlur}/></label>}
-          </section>
+          <InspectorFields key={selection.id} selection={selection} onChange={onChange} onPropertyChange={onPropertyChange}
+            onBlur={onBlur} canEdit={canEdit}/>
         </>
       ) : (
         <div className="editor-empty">
