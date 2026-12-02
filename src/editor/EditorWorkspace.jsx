@@ -17,14 +17,15 @@ export default function EditorWorkspace({ project, onClose }) {
   const { pages, host } = project;
   const [pageIndex, setPageIndex] = useState(0);
   const [readyPage, setReadyPage] = useState(null);
-  const [selectedText, setSelectedText] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const [tree, setTree] = useState(null);
   const [device, setDevice] = useState(devices[0]);
   const [zoom, setZoom] = useState(1);
   const [isPreview, setIsPreview] = useState(false);
   const [hasEdits, setHasEdits] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [notice, setNotice] = useState('');
-  const editedPages = useRef(new Map());
+  const snapshots = useRef(new Map());
   const noticeTimer = useRef(null);
   const source = pages[pageIndex];
   const isReady = readyPage === pageIndex;
@@ -33,24 +34,25 @@ export default function EditorWorkspace({ project, onClose }) {
 
   const selectPage = useCallback(index => {
     if (index === pageIndex || !pages[index]?.html) return;
-    setSelectedText(null);
+    setSelection(null);
+    setTree(null);
     setReadyPage(null);
     setPageIndex(index);
   }, [pageIndex, pages]);
 
-  const recordEdit = useCallback(html => {
-    editedPages.current.set(pageIndex, html);
+  const recordEdit = useCallback(snapshot => {
+    snapshots.current.set(pageIndex, snapshot);
     setHasEdits(true);
   }, [pageIndex]);
 
-  const { frame, addBlock, updateText, setReadOnly } = useCapturedFrame({
-    pages, pageIndex, editedPages, onSelectPage: selectPage, onSelectText: setSelectedText,
-    onChangeText: setSelectedText, onEdit: recordEdit, onReady: setReadyPage,
+  const { frame, addBlock, updateText, setReadOnly, selectElement } = useCapturedFrame({
+    pages, pageIndex, snapshots, onSelectPage: selectPage, onSelection: setSelection,
+    onTree: setTree, onEdit: recordEdit, onReady: setReadyPage,
   });
 
   const togglePreview = useCallback(() => {
     setReadOnly(!isPreview);
-    setSelectedText(null);
+    setSelection(null);
     setIsPreview(!isPreview);
   }, [isPreview, setReadOnly]);
 
@@ -67,7 +69,7 @@ export default function EditorWorkspace({ project, onClose }) {
     setIsExporting(true);
     const captured = pages.map((page, index) => ({
       ...page,
-      html: editedPages.current.get(index) ?? page.html,
+      html: snapshots.current.get(index)?.exportHtml ?? page.html,
     }));
     try {
       await downloadProject(host, captured);
@@ -120,7 +122,10 @@ export default function EditorWorkspace({ project, onClose }) {
 
       <div className="edit-layout">
         <div className="editor-sidebar-slot" hidden={isPreview}>
-          <EditorSidebar pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} onAddBlock={addBlock} canInsert={isReady}/>
+          <EditorSidebar
+            pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} onAddBlock={addBlock}
+            canInsert={isReady} tree={tree} selectedId={selection?.id} onSelectElement={selectElement}
+          />
         </div>
         <EditorCanvas
           source={source}
@@ -131,7 +136,9 @@ export default function EditorWorkspace({ project, onClose }) {
           onZoomChange={setZoom}
           onAddBlock={isPreview || !isReady ? null : addBlock}
         />
-        {!isPreview && <PropertyInspector text={selectedText} onChange={updateText}/>}
+        {!isPreview && (
+          <PropertyInspector selection={selection} tree={tree} onSelect={selectElement} onChange={updateText}/>
+        )}
       </div>
 
       <footer className="edit-foot">

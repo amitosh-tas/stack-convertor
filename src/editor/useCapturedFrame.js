@@ -1,28 +1,29 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { editText } from './editText.js';
+import { buildElementTree, editableSelector, elementIdAttribute, inspectElement } from './elements.js';
 
-const editableSelector = 'h1,h2,h3,h4,p,li,blockquote,figcaption';
-const selectedSelector = '[data-stack-selected]';
+const selectedAttribute = 'data-stack-selected';
+const hoverAttribute = 'data-stack-hover';
+const editorUi = '[data-stack-editor-style],[data-stack-editor-label]';
 
-function clearSelection(root) {
-  for (const element of root.querySelectorAll(selectedSelector)) {
-    element.removeAttribute('data-stack-selected');
-    element.removeAttribute('contenteditable');
-  }
-}
-
-function activateElement(element) {
-  clearSelection(element.ownerDocument);
-  element.setAttribute('data-stack-selected', '');
-  element.setAttribute('contenteditable', 'plaintext-only');
-  element.focus();
-}
-
-function serializePage(doc) {
+function serializePage(doc, includeExport) {
   const html = doc.documentElement.cloneNode(true);
-  html.querySelector('[data-stack-editor-style]')?.remove();
-  clearSelection(html);
-  return '<!doctype html>\n' + html.outerHTML;
+  html.querySelectorAll(editorUi).forEach(node => node.remove());
+  html.querySelectorAll('[' + selectedAttribute + '],[' + hoverAttribute + ']').forEach(node => {
+    if (node.hasAttribute(selectedAttribute)) node.removeAttribute('contenteditable');
+    node.removeAttribute(selectedAttribute);
+    node.removeAttribute(hoverAttribute);
+  });
+  // The reload snapshot retains IDs; export uses the same DOM clone with IDs removed.
+  const snapshot = { html: '<!doctype html>\n' + html.outerHTML };
+  if (includeExport) {
+    html.querySelectorAll('[' + elementIdAttribute + '],[data-stack-added]').forEach(node => {
+      node.removeAttribute(elementIdAttribute);
+      node.removeAttribute('data-stack-added');
+    });
+    snapshot.exportHtml = '<!doctype html>\n' + html.outerHTML;
+  }
+  return snapshot;
 }
 
 function matchesPage(url, target) {
@@ -33,7 +34,6 @@ function matchesPage(url, target) {
 
 function appendSection(doc, type) {
   const section = doc.createElement('section');
-  section.setAttribute('data-stack-added', 'true');
   section.style.cssText = 'padding:56px 8%;margin:0;background:#f5f6f2;color:#1d3027;font:16px/1.6 system-ui,sans-serif';
 
   const title = doc.createElement(type === 'hero' ? 'h1' : 'h2');
@@ -64,80 +64,239 @@ function appendSection(doc, type) {
   return title;
 }
 
-export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, onSelectText, onChangeText, onEdit, onReady }) {
+export function useCapturedFrame({ pages, pageIndex, snapshots, onSelectPage, onSelection, onTree, onEdit, onReady }) {
   const frame = useRef(null);
-  const activeDocument = useRef(null);
+  const active = useRef(null);
+  const nextId = useRef(0);
   const readOnly = useRef(false);
 
   const setReadOnly = useCallback(value => {
     readOnly.current = value;
-    if (value && activeDocument.current) clearSelection(activeDocument.current);
+    if (value) active.current?.clearIndicators();
   }, []);
 
   useEffect(() => {
     const iframe = frame.current;
     const source = pages[pageIndex];
-    const html = editedPages.current.get(pageIndex) ?? source.html;
+    const html = snapshots.current.get(pageIndex)?.html ?? source.html;
     let detachDocument;
 
     function attachDocument() {
       const doc = iframe.contentDocument;
-      if (doc?.URL !== 'about:srcdoc' || activeDocument.current === doc) return;
+      if (doc?.URL !== 'about:srcdoc' || active.current?.doc === doc) return;
       detachDocument?.();
-      activeDocument.current = doc;
+      const win = doc.defaultView;
+      const allocateId = () => 'element-' + ++nextId.current;
+      let registry = buildElementTree(doc, allocateId);
+      let selected = null;
+      let hovered = null;
+      let paintRequest = 0;
 
       const style = doc.createElement('style');
-      style.textContent = ':is(' + editableSelector + '):empty { min-height: 1em; }' +
-        selectedSelector + ' { outline: 2px solid #6558e8 !important; outline-offset: -1px; }';
       style.setAttribute('data-stack-editor-style', '');
+      style.textContent = `
+        :is(${editableSelector}):empty { min-height: 1em; }
+        [${hoverAttribute}]:not([${selectedAttribute}]) { outline: 1px solid #887cf5 !important; outline-offset: -1px; }
+        [${selectedAttribute}] { outline: 2px solid #5544d3 !important; outline-offset: -1px; }
+        [data-stack-editor-label] {
+          all: initial; position: fixed; z-index: 2147483647; pointer-events: none;
+          padding: 3px 6px; border-radius: 3px; background: #5544d3; color: white;
+          font: 600 13px/16px system-ui, sans-serif; white-space: nowrap;
+          max-width: calc(100vw - 12px); overflow: hidden; text-overflow: ellipsis;
+        }
+        [data-stack-editor-label][hidden] { display: none !important; }
+      `;
       doc.head.append(style);
+      const label = doc.createElement('div');
+      label.setAttribute('data-stack-editor-label', '');
+      label.setAttribute('aria-hidden', 'true');
+      label.hidden = true;
+      doc.body.append(label);
+
+      function scheduleLabel() {
+        if (paintRequest) return;
+        paintRequest = win.requestAnimationFrame(() => {
+          paintRequest = 0;
+          if (!selected || readOnly.current) {
+            label.hidden = true;
+            return;
+          }
+          const rect = selected.getBoundingClientRect();
+          label.hidden = !rect.width || !rect.height || rect.right <= 0 || rect.bottom <= 0 ||
+            rect.left >= win.innerWidth || rect.top >= win.innerHeight;
+          if (!label.hidden) {
+            label.style.left = Math.max(4, Math.min(rect.left, win.innerWidth - label.offsetWidth - 4)) + 'px';
+            label.style.top = Math.max(4, rect.top - label.offsetHeight - 3) + 'px';
+          }
+        });
+      }
+
+      const resize = new ResizeObserver(scheduleLabel);
+      resize.observe(doc.documentElement);
+
+      function setHover(element) {
+        if (hovered === element) return;
+        hovered?.removeAttribute(hoverAttribute);
+        hovered = element;
+        hovered?.setAttribute(hoverAttribute, '');
+      }
+
+      function clearIndicators() {
+        setHover(null);
+        if (selected) {
+          resize.unobserve(selected);
+          selected.removeAttribute(selectedAttribute);
+          selected.removeAttribute('contenteditable');
+          selected = null;
+        }
+        label.hidden = true;
+      }
+
+      function publishSelection() {
+        const node = registry.tree.nodes.get(selected?.getAttribute(elementIdAttribute));
+        onSelection(node ? inspectElement(selected, node) : null);
+        if (node) label.textContent = node.name + ' · <' + node.tag + '>';
+        scheduleLabel();
+      }
+
+      function select(id, { scroll = false, edit = false } = {}) {
+        const element = registry.elements.get(id);
+        if (!element || readOnly.current) return;
+        if (selected !== element) {
+          clearIndicators();
+          selected = element;
+          selected.setAttribute(selectedAttribute, '');
+          resize.observe(selected);
+        }
+        if (scroll) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (edit && element.matches(editableSelector)) {
+          element.setAttribute('contenteditable', 'plaintext-only');
+          element.focus({ preventScroll: true });
+        }
+        publishSelection();
+      }
+
+      function nearest(target) {
+        return target?.closest?.('[' + elementIdAttribute + ']');
+      }
 
       function handleClick(event) {
-        const link = event.target.closest('a[href]');
-        if (link) {
-          let target;
-          try {
-            target = new URL(link.href, doc.baseURI);
-          } catch {
-            event.preventDefault();
-            return;
-          }
-          if (!['http:', 'https:', 'mailto:', 'tel:'].includes(target.protocol) || target.username || target.password) {
-            event.preventDefault();
-            return;
-          }
-          if (target.hash && matchesPage(new URL(source.url), target)) return;
-          const index = pages.findIndex(page => matchesPage(new URL(page.url), target));
+        const link = event.target.closest('a[href],area[href]');
+        if (readOnly.current) {
+          if (!link) return;
           event.preventDefault();
           event.stopPropagation();
+          let target;
+          try {
+            target = new URL(link.getAttribute('href'), doc.baseURI);
+          } catch {
+            return;
+          }
+          if (!['http:', 'https:', 'mailto:', 'tel:'].includes(target.protocol) || target.username || target.password) return;
+          if (target.hash && matchesPage(new URL(source.url), target)) {
+            let fragment = target.hash.slice(1);
+            try { fragment = decodeURIComponent(fragment); } catch { /* Keep the raw fragment. */ }
+            doc.getElementById(fragment)?.scrollIntoView();
+            return;
+          }
+          const index = pages.findIndex(page => matchesPage(new URL(page.url), target));
           if (index >= 0) onSelectPage(index);
           else window.open(target.href, '_blank', 'noopener,noreferrer');
           return;
         }
 
-        const element = event.target.closest(editableSelector);
-        if (!element || event.detail < 2 || readOnly.current) return;
-        event.preventDefault();
-        event.stopPropagation();
-        activateElement(element);
-        onSelectText(element.textContent);
+        if (event.target.closest('a[href],area[href],button,input,select,textarea,label,summary,audio,video')) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        const editable = event.detail >= 2 && event.target.closest(editableSelector);
+        const element = editable || nearest(event.target);
+        if (element) select(element.getAttribute(elementIdAttribute), { edit: Boolean(editable) });
+      }
+
+      function handlePointer(event) {
+        if (!readOnly.current) setHover(nearest(event.target) || null);
+      }
+
+      function handlePointerExit(event) {
+        if (!event.relatedTarget) setHover(null);
+      }
+
+      function refreshTree() {
+        registry = buildElementTree(doc, allocateId, registry.elements);
+        onTree(registry.tree);
+        if (selected && registry.elements.get(selected.getAttribute(elementIdAttribute)) !== selected) {
+          clearIndicators();
+          onSelection(null);
+        }
+      }
+
+      function save() {
+        onEdit(serializePage(doc, true));
       }
 
       function handleInput(event) {
-        const element = event.target.closest(selectedSelector);
-        if (!element) return;
-        onChangeText(element.textContent);
-        onEdit(serializePage(doc));
+        if (readOnly.current || !selected?.contains(event.target)) return;
+        // Plain-text editing can still insert or remove elements when splitting a line.
+        refreshTreeIfNeeded();
+        publishSelection();
+        save();
       }
+
+      const structureObserver = new MutationObserver(records => {
+        if (hasStructureChanges(records)) {
+          refreshTree();
+          save();
+        }
+      });
+      function hasStructureChanges(records) {
+        return records.some(record => !label.contains(record.target) &&
+          [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1));
+      }
+      function refreshTreeIfNeeded() {
+        if (hasStructureChanges(structureObserver.takeRecords())) refreshTree();
+      }
+
+      structureObserver.observe(doc.body, { childList: true, subtree: true });
+      active.current = {
+        doc, select, clearIndicators,
+        add(type) {
+          const title = appendSection(doc, type);
+          refreshTreeIfNeeded();
+          select(title.getAttribute(elementIdAttribute), { edit: true });
+          save();
+        },
+        update(value) {
+          if (!selected?.matches(editableSelector)) return;
+          editText(selected, value);
+          publishSelection();
+          save();
+        },
+      };
 
       doc.addEventListener('click', handleClick, true);
       doc.addEventListener('input', handleInput, true);
+      doc.addEventListener('pointerover', handlePointer, true);
+      doc.addEventListener('pointerout', handlePointerExit, true);
+      doc.addEventListener('scroll', scheduleLabel, true);
+      win.addEventListener('resize', scheduleLabel);
+      if (!snapshots.current.has(pageIndex)) snapshots.current.set(pageIndex, serializePage(doc, false));
+      onTree(registry.tree);
       onReady(pageIndex);
+
       detachDocument = () => {
         doc.removeEventListener('click', handleClick, true);
         doc.removeEventListener('input', handleInput, true);
+        doc.removeEventListener('pointerover', handlePointer, true);
+        doc.removeEventListener('pointerout', handlePointerExit, true);
+        doc.removeEventListener('scroll', scheduleLabel, true);
+        win.removeEventListener('resize', scheduleLabel);
+        resize.disconnect();
+        structureObserver.disconnect();
+        if (paintRequest) win.cancelAnimationFrame(paintRequest);
+        label.remove();
         style.remove();
-        activeDocument.current = null;
+        active.current = null;
       };
     }
 
@@ -148,25 +307,17 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
       iframe.removeEventListener('load', attachDocument);
       detachDocument?.();
     };
-  }, [pages, pageIndex, editedPages, onSelectPage, onSelectText, onChangeText, onEdit, onReady]);
+  }, [pages, pageIndex, snapshots, onSelectPage, onSelection, onTree, onEdit, onReady]);
 
-  function addBlock(type) {
-    const doc = activeDocument.current;
-    if (readOnly.current || !doc || frame.current?.contentDocument !== doc) return;
-    const title = appendSection(doc, type);
-    activateElement(title);
-    onSelectText(title.textContent);
-    onEdit(serializePage(doc));
+  function withFrame(action) {
+    const current = active.current;
+    if (!readOnly.current && current?.doc && frame.current?.contentDocument === current.doc) action(current);
   }
 
-  function updateText(value) {
-    const doc = activeDocument.current;
-    const element = doc?.querySelector(selectedSelector);
-    if (!element) return;
-    editText(element, value);
-    onChangeText(value);
-    onEdit(serializePage(doc));
-  }
-
-  return { frame, addBlock, updateText, setReadOnly };
+  return {
+    frame, setReadOnly,
+    selectElement: id => withFrame(current => current.select(id, { scroll: true })),
+    addBlock: type => withFrame(current => current.add(type)),
+    updateText: value => withFrame(current => current.update(value)),
+  };
 }

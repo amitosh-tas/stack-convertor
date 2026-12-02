@@ -35,8 +35,9 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   const beta = 'https://beta.test/';
   const projects = {
     alpha: [
-      capture(alpha, 'Alpha home', '<p id="formatted">Keep <strong>bold</strong> and <em>italic</em>.</p><p id="empty"></p><a href="/about?view=team">Team</a>'),
-      capture(alpha + 'about?view=work', 'Alpha work', ''),
+      capture(alpha, 'Alpha home', '<main id="content"><section id="story"><div id="copy"><p id="formatted">Keep <strong>bold</strong> and <em>italic</em>.</p><p id="empty"></p><a href="/about?view=team">Team</a><img alt="Cover image" width="32" height="32"></div></section></main>'),
+      capture(alpha + 'about?view=work', 'Alpha work', '<section id="gallery">' +
+        Array.from({ length: 120 }, (_, index) => '<p id="entry-' + index + '">Entry ' + index + '</p>').join('') + '</section>'),
       capture(alpha + 'about?view=team', 'Alpha team', '<p id="team">Team text</p>'),
     ],
     beta: [capture(beta, 'Beta home', '<p>Unedited Beta text</p>')],
@@ -142,9 +143,69 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await page.getByText('Changes kept for this session').waitFor();
   });
 
+  await t.test('selects zoomed canvas elements and synchronizes nested Layers and the inspector', async () => {
+    await page.getByRole('tab', { name: 'Layers' }).click();
+    const tree = page.getByRole('tree', { name: 'Page layers' });
+    const story = tree.getByRole('treeitem', { name: 'story <section>' });
+    await tree.getByRole('button', { name: 'Collapse story <section>' }).click();
+    assert.equal(await story.getAttribute('aria-level'), '3');
+    assert.equal(await story.getAttribute('aria-expanded'), 'false');
+
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+    const image = preview.getByRole('img', { name: 'Cover image' });
+    await image.hover();
+    assert.equal(await image.getAttribute('data-stack-hover'), '');
+    await image.click();
+    assert.equal(await image.getAttribute('data-stack-selected'), '');
+    await preview.locator('[data-stack-editor-label]').filter({ hasText: 'Cover image' }).waitFor();
+    const imageLayer = tree.getByRole('treeitem', { name: 'Cover image <img>' });
+    assert.equal(await imageLayer.getAttribute('aria-selected'), 'true');
+    await page.getByText('No editable text on this element.').waitFor();
+    await page.getByRole('complementary', { name: 'Property inspector' }).getByText('Cover image', { exact: true }).waitFor();
+
+    await page.getByRole('button', { name: 'Select parent copy' }).click();
+    assert.equal(await preview.locator('#copy').getAttribute('data-stack-selected'), '');
+    const search = page.getByRole('textbox', { name: 'Search layers' });
+    await search.fill('formatted');
+    assert.equal(await imageLayer.count(), 0);
+    await tree.getByRole('button', { name: 'Select formatted <p>' }).click();
+    assert.equal(await preview.locator('#formatted').getAttribute('data-stack-selected'), '');
+    assert.equal(await settings.inputValue(), 'Keep strong and italic.');
+    await search.clear();
+    await page.getByRole('button', { name: 'Fit to canvas' }).click();
+    await page.getByRole('tab', { name: 'Pages' }).click();
+  });
+
+  await t.test('virtualizes an expanded page and reveals a selected offscreen layer', async () => {
+    const originalId = await preview.locator('#formatted').getAttribute('data-stack-element-id');
+    assert.ok(originalId);
+    await page.getByRole('button', { name: 'Alpha work', exact: true }).click();
+    await preview.getByRole('heading', { name: 'Alpha work' }).waitFor();
+    await page.getByText('No element selected').waitFor();
+    await page.getByRole('tab', { name: 'Layers' }).click();
+    const lastEntry = preview.locator('#entry-119');
+    await lastEntry.click();
+    await preview.locator('[data-stack-editor-label]').filter({ hasText: 'entry-119' }).waitFor();
+    const layers = page.getByRole('tree', { name: 'Page layers' });
+    const selected = layers.getByRole('treeitem', { name: 'entry-119 <p>' });
+    await selected.waitFor();
+    assert.equal(await selected.getAttribute('aria-selected'), 'true');
+    assert.ok(await layers.getByRole('treeitem').count() < 60);
+    await page.getByRole('tab', { name: 'Pages' }).click();
+    await page.getByRole('button', { name: 'Alpha home', exact: true }).click();
+    await preview.locator('#formatted').waitFor();
+    assert.equal(await preview.locator('#formatted').getAttribute('data-stack-element-id'), originalId);
+    assert.equal(await preview.locator('#formatted').getAttribute('data-stack-selected'), null);
+  });
+
   await t.test('matches query-specific links and keeps edits across page switches', async () => {
     await preview.getByRole('link', { name: 'Team' }).click();
+    assert.equal(await preview.getByRole('link', { name: 'Team' }).getAttribute('data-stack-selected'), '');
+    await preview.getByRole('heading', { name: 'Alpha home' }).waitFor();
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await preview.getByRole('link', { name: 'Team' }).click();
     await preview.getByRole('heading', { name: 'Alpha team' }).waitFor();
+    await page.getByRole('button', { name: 'Exit preview', exact: true }).click();
     assert.equal(await settings.count(), 0);
     await preview.locator('#team').dblclick();
     await settings.fill('Edited team');
@@ -159,6 +220,8 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(await page.getByRole('complementary', { name: 'Property inspector' }).isVisible(), false);
     await preview.locator('#formatted').dblclick();
     assert.equal(await preview.locator('#formatted').getAttribute('contenteditable'), null);
+    assert.equal(await preview.locator('#formatted').getAttribute('data-stack-selected'), null);
+    assert.equal(await preview.locator('[data-stack-editor-label]').isVisible(), false);
     await page.getByRole('button', { name: 'Exit preview' }).click();
     await preview.locator('#formatted').dblclick();
     assert.equal(await settings.inputValue(), 'Keep strong and italic.');
@@ -168,16 +231,27 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     const pages = page.getByRole('tab', { name: 'Pages' });
     await pages.focus();
     await pages.press('ArrowRight');
-    await page.getByText('Layers aren’t available yet').waitFor();
+    await page.getByRole('tree', { name: 'Page layers' }).waitFor();
     await page.getByRole('tab', { name: 'Insert' }).click();
     const search = page.getByRole('textbox', { name: 'Search insert library' });
     await search.fill('no matching item');
     await page.getByText('No items match your search.').waitFor();
     await search.fill('hero');
     await page.getByRole('button', { name: 'Hero', exact: true }).click();
-    await preview.getByRole('heading', { name: 'Your new headline' }).waitFor();
+    const headline = preview.getByRole('heading', { name: 'Your new headline' });
+    await headline.waitFor();
+    const insertedId = await headline.getAttribute('data-stack-element-id');
+    assert.ok(insertedId);
     assert.equal(await settings.inputValue(), 'Your new headline');
+    await page.getByRole('tab', { name: 'Layers' }).click();
+    const inserted = page.getByRole('treeitem', { name: 'Heading 1 <h1>', selected: true });
+    await inserted.waitFor();
     await pages.click();
+    await page.getByRole('button', { name: 'Alpha work', exact: true }).click();
+    await preview.getByRole('heading', { name: 'Alpha work' }).waitFor();
+    await page.getByRole('button', { name: 'Alpha home', exact: true }).click();
+    await headline.waitFor();
+    assert.equal(await headline.getAttribute('data-stack-element-id'), insertedId);
   });
 
   await t.test('keeps the canvas and both panels accessible on a narrow screen', async () => {
@@ -210,7 +284,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.match(pages[0].html, /<strong>strong<\/strong>/);
     assert.match(pages[0].html, /Previously empty/);
     assert.match(pages[2].html, /Edited team/);
-    assert.doesNotMatch(pages.map(p => p.html).join(''), /data-stack-editor-|data-stack-selected|contenteditable/);
+    assert.doesNotMatch(pages.map(p => p.html).join(''), /data-stack-(editor-|selected|hover|element-id|added)|contenteditable/);
   });
 
   await t.test('starts a different, smaller import at its first page with clean state', async () => {

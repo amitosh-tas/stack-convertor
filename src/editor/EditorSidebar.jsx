@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { FileText, Heading, Image, Layers, LayoutTemplate, ListPlus, Megaphone, PanelTop, Search, Text } from 'lucide-react';
+import { FileText, Heading, Image, LayoutTemplate, ListPlus, Megaphone, PanelTop, Search, Text } from 'lucide-react';
+import LayersTree from './LayersTree.jsx';
 
 const tabs = ['Pages', 'Layers', 'Insert'];
 const library = [
@@ -7,7 +8,7 @@ const library = [
   ['Sections', [['Hero', 'hero', PanelTop], ['Features', 'features', LayoutTemplate], ['Call to action', 'cta', Megaphone]]],
 ];
 
-export default function EditorSidebar({ pages, pageIndex, onSelectPage, onAddBlock, canInsert }) {
+export default function EditorSidebar({ pages, pageIndex, onSelectPage, onAddBlock, canInsert, tree, selectedId, onSelectElement }) {
   const [tab, setTab] = useState('Pages');
   const [filter, setFilter] = useState('');
   const tabList = useRef(null);
@@ -67,12 +68,10 @@ export default function EditorSidebar({ pages, pageIndex, onSelectPage, onAddBlo
         {pages.length >= 12 && <p className="editor-page-limit">12-page crawl limit reached.</p>}
       </div>
 
-      <div className="editor-panel" role="tabpanel" id="editor-panel-Layers" aria-labelledby="editor-tab-Layers" hidden={tab !== 'Layers'}>
-        <div className="editor-empty">
-          <Layers aria-hidden="true"/>
-          <strong>Layers aren’t available yet</strong>
-          <p>You can still double-click text directly on the canvas.</p>
-        </div>
+      <div className="editor-panel layers-panel" role="tabpanel" id="editor-panel-Layers" aria-labelledby="editor-tab-Layers" hidden={tab !== 'Layers'}>
+        {tree
+          ? <LayersTree key={pageIndex} tree={tree} selectedId={selectedId} onSelect={onSelectElement} visible={tab === 'Layers'}/>
+          : <p className="editor-page-limit" role="status">Loading layers…</p>}
       </div>
 
       <div className="editor-panel" role="tabpanel" id="editor-panel-Insert" aria-labelledby="editor-tab-Insert" hidden={tab !== 'Insert'}>
