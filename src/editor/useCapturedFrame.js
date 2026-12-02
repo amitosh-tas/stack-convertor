@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { editText } from './editText.js';
 
 const editableSelector = 'h1,h2,h3,h4,p,li,blockquote,figcaption';
@@ -64,9 +64,15 @@ function appendSection(doc, type) {
   return title;
 }
 
-export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, onSelectText, onChangeText, onEdit }) {
+export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, onSelectText, onChangeText, onEdit, onReady }) {
   const frame = useRef(null);
   const activeDocument = useRef(null);
+  const readOnly = useRef(false);
+
+  const setReadOnly = useCallback(value => {
+    readOnly.current = value;
+    if (value && activeDocument.current) clearSelection(activeDocument.current);
+  }, []);
 
   useEffect(() => {
     const iframe = frame.current;
@@ -81,7 +87,8 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
       activeDocument.current = doc;
 
       const style = doc.createElement('style');
-      style.textContent = ':is(' + editableSelector + '):empty { min-height: 1em; }';
+      style.textContent = ':is(' + editableSelector + '):empty { min-height: 1em; }' +
+        selectedSelector + ' { outline: 2px solid #6558e8 !important; outline-offset: -1px; }';
       style.setAttribute('data-stack-editor-style', '');
       doc.head.append(style);
 
@@ -109,7 +116,7 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
         }
 
         const element = event.target.closest(editableSelector);
-        if (!element || event.detail < 2) return;
+        if (!element || event.detail < 2 || readOnly.current) return;
         event.preventDefault();
         event.stopPropagation();
         activateElement(element);
@@ -125,6 +132,7 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
 
       doc.addEventListener('click', handleClick, true);
       doc.addEventListener('input', handleInput, true);
+      onReady(pageIndex);
       detachDocument = () => {
         doc.removeEventListener('click', handleClick, true);
         doc.removeEventListener('input', handleInput, true);
@@ -140,11 +148,11 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
       iframe.removeEventListener('load', attachDocument);
       detachDocument?.();
     };
-  }, [pages, pageIndex, editedPages, onSelectPage, onSelectText, onChangeText, onEdit]);
+  }, [pages, pageIndex, editedPages, onSelectPage, onSelectText, onChangeText, onEdit, onReady]);
 
   function addBlock(type) {
     const doc = activeDocument.current;
-    if (!doc || frame.current?.contentDocument !== doc) return;
+    if (readOnly.current || !doc || frame.current?.contentDocument !== doc) return;
     const title = appendSection(doc, type);
     activateElement(title);
     onSelectText(title.textContent);
@@ -160,5 +168,5 @@ export function useCapturedFrame({ pages, pageIndex, editedPages, onSelectPage, 
     onEdit(serializePage(doc));
   }
 
-  return { frame, addBlock, updateText };
+  return { frame, addBlock, updateText, setReadOnly };
 }

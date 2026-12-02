@@ -1,68 +1,70 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, Check, ChevronRight, Eye, Layers, Plus, Redo2, Undo2 } from 'lucide-react';
+import { Download, Eye, LayoutTemplate, Monitor, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
 import EditorCanvas from './EditorCanvas.jsx';
 import EditorSidebar from './EditorSidebar.jsx';
+import PropertyInspector from './PropertyInspector.jsx';
 import { downloadProject } from './exportProject.js';
 import { useCapturedFrame } from './useCapturedFrame.js';
+import './editor.css';
 
-function StructureRail({ onOpenSettings, onAddText }) {
-  // The existing shortcuts open Settings. They do not represent the imported DOM.
-  const [activeShortcut, setActiveShortcut] = useState('01');
-
-  return (
-    <aside className="rail">
-      <small>PAGE<br/>STRUCTURE</small>
-      {['01', '02', '03', '04'].map(shortcut => (
-        <button key={shortcut} className={activeShortcut === shortcut ? 'on' : ''} onClick={() => {
-          setActiveShortcut(shortcut);
-          onOpenSettings();
-        }}>{shortcut}</button>
-      ))}
-      <button onClick={onAddText}><Plus/></button>
-    </aside>
-  );
-}
+const devices = [
+  { name: 'Desktop', Icon: Monitor, width: 1440, height: 900 },
+  { name: 'Tablet', Icon: Tablet, width: 768, height: 1024 },
+  { name: 'Mobile', Icon: Smartphone, width: 390, height: 844 },
+];
 
 export default function EditorWorkspace({ project, onClose }) {
   const { pages, host } = project;
   const [pageIndex, setPageIndex] = useState(0);
+  const [readyPage, setReadyPage] = useState(null);
   const [selectedText, setSelectedText] = useState(null);
-  const [tab, setTab] = useState('blocks');
-  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [device, setDevice] = useState(devices[0]);
+  const [zoom, setZoom] = useState(1);
+  const [isPreview, setIsPreview] = useState(false);
   const [hasEdits, setHasEdits] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [notice, setNotice] = useState('');
   const editedPages = useRef(new Map());
   const noticeTimer = useRef(null);
   const source = pages[pageIndex];
+  const isReady = readyPage === pageIndex;
 
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
   const selectPage = useCallback(index => {
     if (index === pageIndex || !pages[index]?.html) return;
     setSelectedText(null);
+    setReadyPage(null);
     setPageIndex(index);
   }, [pageIndex, pages]);
-
-  const selectText = useCallback(text => {
-    setSelectedText(text);
-    setTab('settings');
-  }, []);
 
   const recordEdit = useCallback(html => {
     editedPages.current.set(pageIndex, html);
     setHasEdits(true);
   }, [pageIndex]);
 
-  const { frame, addBlock, updateText } = useCapturedFrame({
-    pages, pageIndex, editedPages, onSelectPage: selectPage, onSelectText: selectText,
-    onChangeText: setSelectedText, onEdit: recordEdit,
+  const { frame, addBlock, updateText, setReadOnly } = useCapturedFrame({
+    pages, pageIndex, editedPages, onSelectPage: selectPage, onSelectText: setSelectedText,
+    onChangeText: setSelectedText, onEdit: recordEdit, onReady: setReadyPage,
   });
 
-  function openSource() {
-    window.open(source.url, '_blank', 'noopener,noreferrer');
-  }
+  const togglePreview = useCallback(() => {
+    setReadOnly(!isPreview);
+    setSelectedText(null);
+    setIsPreview(!isPreview);
+  }, [isPreview, setReadOnly]);
+
+  useEffect(() => {
+    if (!isPreview) return;
+    function exitPreview(event) {
+      if (event.key === 'Escape') togglePreview();
+    }
+    window.addEventListener('keydown', exitPreview);
+    return () => window.removeEventListener('keydown', exitPreview);
+  }, [isPreview, togglePreview]);
 
   async function exportProject() {
+    setIsExporting(true);
     const captured = pages.map((page, index) => ({
       ...page,
       html: editedPages.current.get(index) ?? page.html,
@@ -72,57 +74,72 @@ export default function EditorWorkspace({ project, onClose }) {
       setNotice('Your React project with the captured pages is ready.');
     } catch {
       setNotice('Could not prepare the ZIP. Start the app server and try again.');
+    } finally {
+      setIsExporting(false);
     }
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(''), 3500);
   }
 
   return (
-    <div className="editor">
+    <div className={isPreview ? 'editor editor-preview-mode' : 'editor'}>
       <header className="editor-top">
-        <a className="brand" onClick={onClose}>
-          <span className="brand-mark"><Layers size={18}/></span> stack<span className="dot">.</span>
-        </a>
-        <span className="crumb">
-          <ChevronRight/>{host}<span className="saved"><Check/> {hasEdits ? 'Session edits' : 'Source captured'}</span>
-        </span>
-        <div className="grow"/>
-        <button className="icon" aria-label="Undo" disabled><Undo2/></button>
-        <button className="icon" aria-label="Redo" disabled><Redo2/></button>
-        <span className="vline"/>
-        <button className="outline" onClick={openSource}><Eye/> View source</button>
-        <button className="download" onClick={exportProject}><ArrowDownToLine/> Download React ZIP</button>
+        <div className="editor-project">
+          <button className="editor-brand" aria-label="Back to import" title="Back to import" onClick={onClose}>
+            <LayoutTemplate aria-hidden="true"/>
+          </button>
+          <span className="editor-project-name" title={host}>{host}</span>
+          <div className="editor-history" role="group" aria-label="Edit history">
+            <button className="editor-icon" aria-label="Undo" title="Undo is unavailable for imported pages" disabled><Undo2 aria-hidden="true"/></button>
+            <button className="editor-icon" aria-label="Redo" title="Redo is unavailable for imported pages" disabled><Redo2 aria-hidden="true"/></button>
+          </div>
+        </div>
+
+        <div className="devices" role="group" aria-label="Viewport">
+          {devices.map(({ name, Icon, width, height }, index) => (
+            <button
+              key={name}
+              className="editor-icon"
+              aria-pressed={device.name === name}
+              aria-label={name + ' viewport'}
+              title={name + ' · ' + width + ' × ' + height}
+              onClick={() => setDevice(devices[index])}
+            ><Icon aria-hidden="true"/></button>
+          ))}
+        </div>
+
+        <div className="editor-actions">
+          <button className="editor-button" aria-pressed={isPreview} onClick={togglePreview}>
+            <Eye aria-hidden="true"/> {isPreview ? 'Exit preview' : 'Preview'}
+          </button>
+          <button className="editor-button editor-primary" aria-label="Export React ZIP" title="Download React ZIP" onClick={exportProject} disabled={isExporting}>
+            <Download aria-hidden="true"/> {isExporting ? 'Exporting…' : 'Export'}
+          </button>
+        </div>
       </header>
+
       <div className="edit-layout">
-        <EditorSidebar
-          visible={sidebarVisible}
-          onClose={() => setSidebarVisible(false)}
-          tab={tab}
-          onTabChange={setTab}
-          pages={pages}
-          pageIndex={pageIndex}
-          onSelectPage={selectPage}
-          onAddBlock={addBlock}
-          selectedText={selectedText}
-          onEditText={updateText}
-        />
+        <div className="editor-sidebar-slot" hidden={isPreview}>
+          <EditorSidebar pages={pages} pageIndex={pageIndex} onSelectPage={selectPage} onAddBlock={addBlock} canInsert={isReady}/>
+        </div>
         <EditorCanvas
           source={source}
           pageIndex={pageIndex}
           frame={frame}
-          sidebarVisible={sidebarVisible}
-          onShowSidebar={() => setSidebarVisible(true)}
-          onOpenSource={openSource}
-          onAddBlock={addBlock}
+          device={device}
+          isReady={isReady}
+          onZoomChange={setZoom}
+          onAddBlock={isPreview || !isReady ? null : addBlock}
         />
-        <StructureRail onOpenSettings={() => setTab('settings')} onAddText={() => addBlock('text')}/>
+        {!isPreview && <PropertyInspector text={selectedText} onChange={updateText}/>}
       </div>
+
       <footer className="edit-foot">
-        <span><i/> {hasEdits ? 'CHANGES KEPT FOR THIS SESSION' : 'NO SESSION EDITS'}</span>
-        <span>BUILDING WITH BLOCKS ✳</span>
-        <span>PAGE {String(pageIndex + 1).padStart(2, '0')} OF {String(pages.length).padStart(2, '0')}</span>
+        <span role="status"><i className={hasEdits ? 'has-edits' : ''}/> {hasEdits ? 'Changes kept for this session' : 'No session edits'}</span>
+        <span className="editor-page-count">Page {pageIndex + 1} of {pages.length}</span>
+        <span className="editor-metrics">{device.width} × {device.height} <span>·</span> {Math.round(zoom * 100)}%</span>
       </footer>
-      {notice && <div className="notice"><Check/>{notice}</div>}
+      {notice && <p className="editor-notice" role="status">{notice}</p>}
     </div>
   );
 }

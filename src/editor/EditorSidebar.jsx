@@ -1,77 +1,108 @@
-import React, { useState } from 'react';
-import { ArrowUpRight, ChevronDown, Columns2, FileCode2, Grip, Image, MousePointer2, Plus, Search, Settings2, Type, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { FileText, Heading, Image, Layers, LayoutTemplate, ListPlus, Megaphone, PanelTop, Search, Text } from 'lucide-react';
 
-const blocks = [
-  ['Hero', 'hero', MousePointer2],
-  ['Heading', 'heading', Type],
-  ['Text', 'text', FileCode2],
-  ['Image', 'image', Image],
-  ['Features', 'features', Columns2],
-  ['Call to action', 'cta', ArrowUpRight],
+const tabs = ['Pages', 'Layers', 'Insert'];
+const library = [
+  ['Elements', [['Heading', 'heading', Heading], ['Text', 'text', Text], ['Image', 'image', Image]]],
+  ['Sections', [['Hero', 'hero', PanelTop], ['Features', 'features', LayoutTemplate], ['Call to action', 'cta', Megaphone]]],
 ];
 
-function TextSettings({ text, onChange }) {
-  return (
-    <div className="fields">
-      {text === null ? <p>Double-click text on the page to edit it.</p> : (
-        <>
-          <div className="field-heading"><Settings2/><b>EDIT SELECTED TEXT</b></div>
-          <label>TEXT<textarea rows="6" value={text} onChange={event => onChange(event.target.value)}/></label>
-          <p className="edit-tip">Your change is applied directly to the captured page and included in the React ZIP.</p>
-        </>
-      )}
-    </div>
-  );
-}
-
-export default function EditorSidebar({
-  visible, onClose, tab, onTabChange, pages, pageIndex, onSelectPage, onAddBlock, selectedText, onEditText,
-}) {
+export default function EditorSidebar({ pages, pageIndex, onSelectPage, onAddBlock, canInsert }) {
+  const [tab, setTab] = useState('Pages');
   const [filter, setFilter] = useState('');
-  if (!visible) return null;
+  const tabList = useRef(null);
+  const query = filter.trim().toLowerCase();
+
+  function navigateTabs(event) {
+    const current = tabs.indexOf(tab);
+    const next = {
+      ArrowLeft: (current - 1 + tabs.length) % tabs.length,
+      ArrowRight: (current + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setTab(tabs[next]);
+    tabList.current.children[next].focus();
+  }
 
   return (
-    <aside className="left">
-      <div className="panel-title">
-        <div><small>YOUR WORKSPACE</small><h2>Elements</h2></div>
-        <button className="icon" onClick={onClose}><X/></button>
+    <aside className="editor-sidebar" aria-label="Site workspace">
+      <div className="editor-tabs" role="tablist" aria-label="Workspace panels" ref={tabList} onKeyDown={navigateTabs}>
+        {tabs.map(name => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            id={'editor-tab-' + name}
+            aria-controls={'editor-panel-' + name}
+            aria-selected={tab === name}
+            tabIndex={tab === name ? 0 : -1}
+            onClick={() => setTab(name)}
+          >{name}</button>
+        ))}
       </div>
-      <div className="tabs">
-        <button className={tab === 'blocks' ? 'on' : ''} onClick={() => onTabChange('blocks')}>Blocks</button>
-        <button className={tab === 'settings' ? 'on' : ''} onClick={() => onTabChange('settings')}>Settings</button>
+
+      <div className="editor-panel" role="tabpanel" id="editor-panel-Pages" aria-labelledby="editor-tab-Pages" hidden={tab !== 'Pages'}>
+        <h2 className="editor-panel-heading">Imported pages <span>{pages.length}</span></h2>
+        <nav className="editor-pages" aria-label="Imported pages">
+          {pages.map((page, index) => {
+            const url = new URL(page.url);
+            const name = page.title || url.pathname;
+            return (
+              <button
+                key={page.url}
+                aria-label={name}
+                aria-current={index === pageIndex ? 'page' : undefined}
+                title={page.url}
+                onClick={() => onSelectPage(index)}
+              >
+                <FileText aria-hidden="true"/>
+                <span><strong>{name}</strong><small>{url.pathname + url.search}</small></span>
+              </button>
+            );
+          })}
+        </nav>
+        {pages.length >= 12 && <p className="editor-page-limit">12-page crawl limit reached.</p>}
       </div>
-      {tab === 'settings' ? <TextSettings text={selectedText} onChange={onEditText}/> : (
-        <>
-          <label className="search">
-            <Search/>
-            <input placeholder="Find an element…" value={filter} onChange={event => setFilter(event.target.value)}/>
-          </label>
-          <div className="group">BUILD YOUR PAGE <ChevronDown/></div>
-          <div className="tiles">
-            {blocks.filter(([name]) => name.toLowerCase().includes(filter.toLowerCase())).map(([name, type, Icon]) => (
-              <button key={type} draggable onDragStart={event => event.dataTransfer.setData('type', type)} onClick={() => onAddBlock(type)}>
-                <Icon/>{name}<Plus/>
-              </button>
-            ))}
-          </div>
-          <p className="drag-hint"><Grip/> Drag a block onto your page</p>
-          <div className="group pages-title">YOUR PAGES <span>{pages.length}</span></div>
-          <div className="pages">
-            {pages.map((page, index) => (
-              <button key={page.url} className={index === pageIndex ? 'selected-page' : ''} onClick={() => onSelectPage(index)}>
-                <FileCode2/>{page.title || new URL(page.url).pathname}<ArrowUpRight/>
-              </button>
-            ))}
-          </div>
-          <div className="panel-bottom">
-            <span><i/> SOURCE CAPTURED</span>
-            <small>
-              {pages.length >= 12 ? '12-page crawl limit reached · ' : 'Site crawl complete · '}
-              {pages.length} {pages.length === 1 ? 'page' : 'pages'} captured
-            </small>
-          </div>
-        </>
-      )}
+
+      <div className="editor-panel" role="tabpanel" id="editor-panel-Layers" aria-labelledby="editor-tab-Layers" hidden={tab !== 'Layers'}>
+        <div className="editor-empty">
+          <Layers aria-hidden="true"/>
+          <strong>Layers aren’t available yet</strong>
+          <p>You can still double-click text directly on the canvas.</p>
+        </div>
+      </div>
+
+      <div className="editor-panel" role="tabpanel" id="editor-panel-Insert" aria-labelledby="editor-tab-Insert" hidden={tab !== 'Insert'}>
+        <label className="insert-search">
+          <Search aria-hidden="true"/>
+          <input aria-label="Search insert library" placeholder="Search library…" value={filter} onChange={event => setFilter(event.target.value)}/>
+        </label>
+        {library.map(([group, items]) => {
+          const matches = items.filter(([name]) => name.toLowerCase().includes(query));
+          if (!matches.length) return null;
+          return (
+            <section className="insert-group" key={group}>
+              <h2>{group}</h2>
+              {matches.map(([name, type, Icon]) => (
+                <button
+                  key={type}
+                  draggable={canInsert}
+                  disabled={!canInsert}
+                  onDragStart={event => event.dataTransfer.setData('type', type)}
+                  onClick={() => onAddBlock(type)}
+                >
+                  <Icon aria-hidden="true"/> {name}<ListPlus aria-hidden="true"/>
+                </button>
+              ))}
+            </section>
+          );
+        })}
+        {!library.some(([, items]) => items.some(([name]) => name.toLowerCase().includes(query))) &&
+          <p className="editor-page-limit" role="status">No items match your search.</p>}
+      </div>
     </aside>
   );
 }

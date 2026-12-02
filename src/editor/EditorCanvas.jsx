@@ -1,68 +1,85 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, Layers, Monitor, Smartphone, Tablet } from 'lucide-react';
+import { ExternalLink, Globe2, LoaderCircle, Maximize, Minus, Plus } from 'lucide-react';
 
-const devices = [
-  ['desktop', Monitor, 1440, 900],
-  ['tablet', Tablet, 768, 1024],
-  ['mobile', Smartphone, 390, 844],
-];
+const minimumZoom = 0.15;
+const maximumZoom = 2;
 
-export default function EditorCanvas({
-  source, pageIndex, frame, sidebarVisible, onShowSidebar, onOpenSource, onAddBlock,
-}) {
-  const [device, setDevice] = useState('desktop');
-  const preview = useRef(null);
+export default function EditorCanvas({ source, pageIndex, frame, device, isReady, onZoomChange, onAddBlock }) {
+  const canvas = useRef(null);
+  const [fitZoom, setFitZoom] = useState(1);
+  const [manualZoom, setManualZoom] = useState(null);
+  const zoom = manualZoom ?? fitZoom;
+  const fitting = manualZoom === null;
+  const { width, height } = device;
+  const pageName = source.title || new URL(source.url).pathname;
 
   useEffect(() => {
-    const container = preview.current;
-    const iframe = frame.current;
-    const [, , width, height] = devices.find(([name]) => name === device);
+    const stage = canvas.current;
     function fit() {
-      const scale = Math.min(1, container.clientWidth / width);
-      iframe.style.width = width + 'px';
-      iframe.style.height = height + 'px';
-      iframe.style.transformOrigin = 'top left';
-      iframe.style.transform = `scale(${scale})`;
-      container.style.height = (height * scale + 29) + 'px';
+      const style = getComputedStyle(stage);
+      const bounds = stage.getBoundingClientRect();
+      const availableWidth = bounds.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const availableHeight = bounds.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) -
+        parseFloat(style.getPropertyValue('--caption-height'));
+      setFitZoom(Math.max(0.05, Math.min(1, availableWidth / width, availableHeight / height)));
     }
 
     fit();
     const observer = new ResizeObserver(fit);
-    observer.observe(container);
+    observer.observe(stage);
     return () => observer.disconnect();
-  }, [device, frame, pageIndex]);
+  }, [width, height]);
+
+  useEffect(() => onZoomChange(zoom), [onZoomChange, zoom]);
+
+  function adjustZoom(direction) {
+    const next = Math.round((zoom + direction * 0.1) * 100) / 100;
+    setManualZoom(Math.min(maximumZoom, Math.max(minimumZoom, next)));
+  }
+
+  function fitToCanvas() {
+    setManualZoom(null);
+    canvas.current.scrollTo(0, 0);
+  }
 
   function dropBlock(event) {
     event.preventDefault();
     const type = event.dataTransfer.getData('type');
-    if (type) onAddBlock(type);
+    if (type) onAddBlock?.(type);
   }
 
   return (
-    <main className="workspace">
-      <div className="toolbar">
-        {!sidebarVisible && <button className="icon" onClick={onShowSidebar}><Layers/></button>}
-        <span className="live">
-          <i/> LIVE PREVIEW <ChevronRight/> {source.title || 'Home page'}
-          <span className="preview-hint">Scroll inside preview · links navigate · double-click text to edit</span>
-        </span>
-        <div className="devices">
-          {devices.map(([name, Icon]) => (
-            <button key={name} className={device === name ? 'active' : ''} onClick={() => setDevice(name)}><Icon/></button>
-          ))}
+    <main className="editor-canvas">
+      <div className="canvas-toolbar">
+        <div className="canvas-page">
+          <strong title={pageName}>{pageName}</strong>
+          <a className="editor-icon" href={source.url} target="_blank" rel="noopener noreferrer" aria-label="View source" title="View source">
+            <ExternalLink aria-hidden="true"/>
+          </a>
         </div>
-        <button className="icon" onClick={onOpenSource}><ArrowUpRight/></button>
+        <div className="canvas-zoom" role="group" aria-label="Canvas zoom">
+          <button className="editor-icon" aria-label="Zoom out" title="Zoom out" onClick={() => adjustZoom(-1)} disabled={zoom <= minimumZoom}><Minus aria-hidden="true"/></button>
+          <span className="canvas-zoom-value" aria-live="polite">{Math.round(zoom * 100)}%</span>
+          <button className="editor-icon" aria-label="Zoom in" title="Zoom in" onClick={() => adjustZoom(1)} disabled={zoom >= maximumZoom}><Plus aria-hidden="true"/></button>
+          <button className="editor-icon canvas-fit" aria-label="Fit to canvas" title="Fit to canvas" aria-pressed={fitting} onClick={fitToCanvas}><Maximize aria-hidden="true"/></button>
+        </div>
       </div>
-      <div className="canvas" onDragOver={event => event.preventDefault()} onDrop={dropBlock}>
-        <div className={'preview ' + device} ref={preview}>
-          <div className="browser-bar"><i/><i/><i/><span>{source.url.replace(/^https?:\/\//, '')}</span></div>
-          <iframe
-            key={pageIndex}
-            ref={frame}
-            title="Crawled WordPress preview"
-            sandbox="allow-same-origin"
-            referrerPolicy="no-referrer"
-          />
+      <div className="canvas" ref={canvas} onDragOver={event => event.preventDefault()} onDrop={dropBlock} aria-busy={!isReady}>
+        <div className="canvas-content" style={{ '--frame-width': width * zoom + 'px', '--frame-height': height * zoom + 'px' }}>
+          <div className={'preview ' + device.name.toLowerCase()}>
+            <iframe
+              key={pageIndex}
+              ref={frame}
+              title={pageName + ' site canvas'}
+              sandbox="allow-same-origin"
+              referrerPolicy="no-referrer"
+              style={{ width, height, transform: `scale(${zoom})` }}
+            />
+            {!isReady && <div className="canvas-loading" role="status"><LoaderCircle className="spin" aria-hidden="true"/> Loading page…</div>}
+          </div>
+          <div className="canvas-address" title={source.url}>
+            <Globe2 aria-hidden="true"/> <span>{source.url.replace(/^https?:\/\//, '')}</span>
+          </div>
         </div>
       </div>
     </main>

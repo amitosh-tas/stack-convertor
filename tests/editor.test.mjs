@@ -62,8 +62,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   const baseUrl = 'http://127.0.0.1:' + server.address().port;
   await page.goto(baseUrl);
   const preview = page.frameLocator('iframe');
-  const settings = page.getByRole('textbox', { name: 'TEXT', exact: true });
-  const blocks = page.getByRole('button', { name: 'Blocks', exact: true });
+  const settings = page.getByRole('textbox', { name: 'Text', exact: true });
 
   await t.test('preserves invalid crawl and missing job response contracts', async () => {
     const invalid = await fetch(baseUrl + '/api/crawl', {
@@ -97,10 +96,24 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   await preview.getByRole('heading', { name: 'Alpha home' }).waitFor();
 
   await t.test('reports session status and disables imported history controls', async () => {
-    await page.getByText('NO SESSION EDITS').waitFor();
+    await page.getByText('No session edits').waitFor();
     assert.equal(await page.locator('.preview iframe').getAttribute('sandbox'), 'allow-same-origin');
     assert.equal(await page.getByRole('button', { name: 'Undo' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Redo' }).isDisabled(), true);
+  });
+
+  await t.test('zooms the canvas without changing viewport dimensions and fits it again', async () => {
+    const iframe = page.locator('.preview iframe');
+    const zoom = page.locator('.canvas-zoom-value');
+    await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent !== '100%');
+    const fitted = Number.parseInt(await zoom.textContent(), 10);
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+    assert.ok(Number.parseInt(await zoom.textContent(), 10) > fitted);
+    assert.equal(await iframe.evaluate(node => node.clientWidth), 1440);
+    assert.equal(await page.getByRole('button', { name: 'Fit to canvas' }).getAttribute('aria-pressed'), 'false');
+    await page.getByRole('button', { name: 'Fit to canvas' }).click();
+    await page.waitForFunction(expected => document.querySelector('.editor-metrics').textContent.endsWith(expected), fitted + '%');
+    assert.equal(Number.parseInt(await zoom.textContent(), 10), fitted);
   });
 
   await t.test('applies the desktop, tablet, and mobile iframe sizes', async () => {
@@ -126,7 +139,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await settings.fill('');
     await settings.fill('Previously empty');
     assert.equal(await preview.locator('#empty').textContent(), 'Previously empty');
-    await page.getByText('CHANGES KEPT FOR THIS SESSION').waitFor();
+    await page.getByText('Changes kept for this session').waitFor();
   });
 
   await t.test('matches query-specific links and keeps edits across page switches', async () => {
@@ -135,16 +148,56 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     assert.equal(await settings.count(), 0);
     await preview.locator('#team').dblclick();
     await settings.fill('Edited team');
-    await blocks.click();
     await page.getByRole('button', { name: 'Alpha home', exact: true }).click();
     await preview.getByText('Previously empty').waitFor();
     assert.equal(await preview.locator('#formatted strong').textContent(), 'strong');
   });
 
+  await t.test('previews edited content with panels hidden and editing disabled', async () => {
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.equal(await page.getByRole('tab', { name: 'Pages' }).isVisible(), false);
+    assert.equal(await page.getByRole('complementary', { name: 'Property inspector' }).isVisible(), false);
+    await preview.locator('#formatted').dblclick();
+    assert.equal(await preview.locator('#formatted').getAttribute('contenteditable'), null);
+    await page.getByRole('button', { name: 'Exit preview' }).click();
+    await preview.locator('#formatted').dblclick();
+    assert.equal(await settings.inputValue(), 'Keep strong and italic.');
+  });
+
+  await t.test('exposes workspace tabs and inserts existing sections', async () => {
+    const pages = page.getByRole('tab', { name: 'Pages' });
+    await pages.focus();
+    await pages.press('ArrowRight');
+    await page.getByText('Layers aren’t available yet').waitFor();
+    await page.getByRole('tab', { name: 'Insert' }).click();
+    const search = page.getByRole('textbox', { name: 'Search insert library' });
+    await search.fill('no matching item');
+    await page.getByText('No items match your search.').waitFor();
+    await search.fill('hero');
+    await page.getByRole('button', { name: 'Hero', exact: true }).click();
+    await preview.getByRole('heading', { name: 'Your new headline' }).waitFor();
+    assert.equal(await settings.inputValue(), 'Your new headline');
+    await pages.click();
+  });
+
+  await t.test('keeps the canvas and both panels accessible on a narrow screen', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    try {
+      const canvas = await page.locator('.editor-canvas').boundingBox();
+      const sidebar = await page.getByRole('complementary', { name: 'Site workspace' }).boundingBox();
+      const inspector = await page.getByRole('complementary', { name: 'Property inspector' }).boundingBox();
+      assert.ok(sidebar.y >= canvas.y + canvas.height);
+      assert.ok(Math.abs(sidebar.y - inspector.y) <= 1);
+      assert.ok(inspector.x + inspector.width <= 390);
+    } finally {
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+  });
+
   await t.test('downloads edited active and inactive pages without editor markers', async () => {
     const download = page.waitForEvent('download');
     const zipResponse = page.waitForResponse('**/api/export');
-    await page.getByRole('button', { name: 'Download React ZIP' }).click();
+    await page.getByRole('button', { name: 'Export React ZIP' }).click();
     assert.equal((await download).suggestedFilename(), 'alpha-test-react.zip');
     const response = await zipResponse;
     assert.equal(response.status(), 200);
@@ -166,11 +219,11 @@ test('imported editor keeps project changes isolated and exports edited pages', 
     await preview.locator('#team').dblclick();
     await settings.waitFor();
     await page.locator('.devices button').nth(2).click();
-    await page.locator('.editor-top .brand').click();
+    await page.getByRole('button', { name: 'Back to import' }).click();
     await importSite(beta);
     await preview.getByRole('heading', { name: 'Beta home' }).waitFor();
-    await page.getByText('PAGE 01 OF 01').waitFor();
-    await page.getByText('NO SESSION EDITS').waitFor();
+    await page.getByText('Page 1 of 1').waitFor();
+    await page.getByText('No session edits').waitFor();
     assert.equal(await settings.count(), 0);
     assert.equal(await page.locator('.mock-site').count(), 0);
     assert.equal(await preview.getByText('Previously empty').count(), 0);
@@ -178,7 +231,7 @@ test('imported editor keeps project changes isolated and exports edited pages', 
   });
 
   await t.test('handles a result without captured pages on the import screen', async () => {
-    await page.locator('.editor-top .brand').click();
+    await page.getByRole('button', { name: 'Back to import' }).click();
     await importSite('https://empty.test/');
     await page.getByText('No pages could be captured.').waitFor();
     assert.equal(await page.locator('.editor').count(), 0);
